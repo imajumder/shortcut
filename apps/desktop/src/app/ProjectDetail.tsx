@@ -12,12 +12,18 @@ import {
   FolderOpen,
   Music,
   RefreshCw,
+  Sparkles,
   Square,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
-import type { JobRecord, MediaFile, TranscriptRecord } from "../types";
+import type {
+  HighlightRecord,
+  JobRecord,
+  MediaFile,
+  TranscriptRecord,
+} from "../types";
 import {
   formatBytes,
   formatDate,
@@ -97,6 +103,53 @@ const JOB_STATUS_LABEL: Record<JobRecord["status"], string> = {
   cancelled: "Cancelled",
 };
 
+const SIGNAL_LABEL: Record<string, string> = {
+  speech: "Speech pace",
+  audio: "Audio energy",
+  lexical: "Wording",
+  visual: "Visual cuts",
+};
+
+interface ScoreComponent {
+  signal: string;
+  normalized: number;
+  weight: number;
+  points: number;
+}
+
+interface ScoreBreakdown {
+  components: ScoreComponent[];
+  missingSignals: string[];
+}
+
+/** Stored scores are produced by us, but a database string is still parsed defensively. */
+function parseScores(json: string): ScoreBreakdown | null {
+  try {
+    const value = JSON.parse(json) as {
+      components?: unknown;
+      missingSignals?: unknown;
+    };
+    if (!Array.isArray(value.components)) return null;
+    const components = value.components.filter(
+      (entry): entry is ScoreComponent =>
+        typeof entry === "object" &&
+        entry !== null &&
+        typeof (entry as ScoreComponent).signal === "string" &&
+        Number.isFinite((entry as ScoreComponent).normalized) &&
+        Number.isFinite((entry as ScoreComponent).weight) &&
+        Number.isFinite((entry as ScoreComponent).points),
+    );
+    const missingSignals = Array.isArray(value.missingSignals)
+      ? value.missingSignals.filter(
+          (entry): entry is string => typeof entry === "string",
+        )
+      : [];
+    return { components, missingSignals };
+  } catch {
+    return null;
+  }
+}
+
 function isActiveJob(job: JobRecord): boolean {
   return job.status === "queued" || job.status === "running";
 }
@@ -132,6 +185,85 @@ function JobStatusView({ job, label }: { job: JobRecord; label: string }) {
         <p className="job-status__error">{job.errorMessage}</p>
       ) : null}
     </div>
+  );
+}
+
+function HighlightCard({
+  highlight,
+  onSeek,
+}: {
+  highlight: HighlightRecord;
+  onSeek: (ms: number) => void;
+}) {
+  const breakdown = parseScores(highlight.scoresJson);
+  const percent = Math.round(highlight.confidence * 100);
+
+  return (
+    <article className="highlight-card">
+      <header className="highlight-card__head">
+        <span className="highlight-card__rank">#{highlight.rank ?? "–"}</span>
+        <div className="highlight-card__title">
+          <h3 title={highlight.title}>{highlight.title}</h3>
+          <p>
+            {formatDuration(highlight.startMs)} –{" "}
+            {formatDuration(highlight.endMs)} · {highlight.category}
+          </p>
+        </div>
+        <span
+          className="highlight-card__score"
+          title="Weighted confidence from the signals below"
+        >
+          {percent}
+          <small>%</small>
+        </span>
+      </header>
+
+      {breakdown ? (
+        <div className="signal-bars">
+          {breakdown.components.map((component) => (
+            <div className="signal" key={component.signal}>
+              <span className="signal__label">
+                {SIGNAL_LABEL[component.signal] ?? component.signal}
+              </span>
+              <span
+                className="signal__track"
+                role="img"
+                aria-label={`${SIGNAL_LABEL[component.signal] ?? component.signal}: ${Math.round(component.normalized * 100)} percent, weight ${Math.round(component.weight * 100)} percent`}
+              >
+                <span
+                  className="signal__fill"
+                  style={{ width: `${Math.round(component.normalized * 100)}%` }}
+                />
+              </span>
+              <span className="signal__value">
+                {Math.round(component.normalized * 100)}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {breakdown && breakdown.missingSignals.length > 0 ? (
+        <p className="highlight-card__note">
+          Not available for this file:{" "}
+          {breakdown.missingSignals
+            .map((signal) => SIGNAL_LABEL[signal] ?? signal)
+            .join(", ")}
+          . Weights are renormalised over the signals that exist.
+        </p>
+      ) : null}
+
+      <p className="highlight-card__reason">{highlight.reason}</p>
+
+      <footer className="highlight-card__foot">
+        <span className="highlight-card__excerpt" title={highlight.transcriptExcerpt}>
+          “{highlight.transcriptExcerpt}”
+        </span>
+        <Button variant="ghost" size="sm" onClick={() => onSeek(highlight.startMs)}>
+          Play
+        </Button>
+      </footer>
+    </article>
   );
 }
 
@@ -308,6 +440,10 @@ export function ProjectDetail() {
   const scenesState = useAppStore((state) => state.scenesState);
   const scenesError = useAppStore((state) => state.scenesError);
   const loadScenes = useAppStore((state) => state.loadScenes);
+  const highlights = useAppStore((state) => state.highlights);
+  const highlightsState = useAppStore((state) => state.highlightsState);
+  const highlightsError = useAppStore((state) => state.highlightsError);
+  const loadHighlights = useAppStore((state) => state.loadHighlights);
   const revealProject = useAppStore((state) => state.revealProject);
   const pushToast = useAppStore((state) => state.pushToast);
 
@@ -349,23 +485,28 @@ export function ProjectDetail() {
     selectedJobs.find((job) => job.jobType === "transcribe") ?? null;
   const sceneJob =
     selectedJobs.find((job) => job.jobType === "detect_scenes") ?? null;
+  const highlightJob =
+    selectedJobs.find((job) => job.jobType === "detect_highlights") ?? null;
   const activeFingerprint =
     fingerprintJob && isActiveJob(fingerprintJob) ? fingerprintJob : null;
   const activeTranscribe =
     transcribeJob && isActiveJob(transcribeJob) ? transcribeJob : null;
   const activeSceneJob =
     sceneJob && isActiveJob(sceneJob) ? sceneJob : null;
+  const activeHighlightJob =
+    highlightJob && isActiveJob(highlightJob) ? highlightJob : null;
   const fingerprint =
     fingerprintJob?.status === "completed"
       ? parseFingerprint(fingerprintJob.resultJson)
       : null;
 
-  // Load the saved transcript and scenes whenever the selected media changes.
+  // Load the saved transcript, scenes and highlights when media changes.
   useEffect(() => {
     if (!selected?.id) return;
     void loadTranscript(selected.id);
     void loadScenes(selected.id);
-  }, [selected?.id, loadTranscript, loadScenes]);
+    void loadHighlights(selected.id);
+  }, [selected?.id, loadTranscript, loadScenes, loadHighlights]);
 
   const seekTo = (ms: number) => {
     const player =
@@ -861,6 +1002,70 @@ export function ProjectDetail() {
                         ))}
                       </div>
                     </>
+                  )}
+                </div>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Highlights</span>
+                      <p>
+                        Scores windows of the transcript with the signals that
+                        exist for this file: speech pace, audio energy, wording
+                        and scene cuts. Every score shows its reasons.
+                      </p>
+                    </div>
+                    {activeHighlightJob ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<Square size={13} />}
+                        onClick={() => void cancelJob(activeHighlightJob.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Sparkles size={15} />}
+                        onClick={() =>
+                          void startJob(selected.id, "detect_highlights")
+                        }
+                      >
+                        Find highlights
+                      </Button>
+                    )}
+                  </div>
+
+                  {highlightJob ? (
+                    <JobStatusView
+                      job={highlightJob}
+                      label="Highlight detection progress"
+                    />
+                  ) : null}
+
+                  {highlightsError ? (
+                    <p className="job-status__error">{highlightsError}</p>
+                  ) : null}
+
+                  {highlightsState === "loading" && highlights.length === 0 ? (
+                    <p className="job-panel__hint">Loading highlights…</p>
+                  ) : highlights.length === 0 ? (
+                    <p className="job-panel__hint">
+                      No highlights yet. Transcription is required first; scene
+                      detection is optional and adds the visual signal.
+                    </p>
+                  ) : (
+                    <div className="highlight-list">
+                      {highlights.map((highlight) => (
+                        <HighlightCard
+                          key={highlight.id}
+                          highlight={highlight}
+                          onSeek={seekTo}
+                        />
+                      ))}
+                    </div>
                   )}
                 </div>
 

@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use crate::database::jobs::{
     self as job_store, JobRecord, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_FAILED, STATUS_QUEUED,
     STATUS_RUNNING,
 };
-use crate::database::{transcripts, Database};
+use crate::database::{highlights, transcripts, Database};
 use crate::error::{AppError, AppResult};
 use crate::media::audio;
 use crate::media::ToolPaths;
@@ -25,10 +25,20 @@ use crate::time::now_rfc3339;
 pub const MEDIA_FINGERPRINT: &str = "media_fingerprint";
 pub const TRANSCRIBE: &str = "transcribe";
 pub const DETECT_SCENES: &str = "detect_scenes";
+pub const DETECT_HIGHLIGHTS: &str = "detect_highlights";
 
-const SUPPORTED_TYPES: &[&str] = &[MEDIA_FINGERPRINT, TRANSCRIBE, DETECT_SCENES];
-/// Defensive bounds for engine-provided scene data.
+const SUPPORTED_TYPES: &[&str] = &[
+    MEDIA_FINGERPRINT,
+    TRANSCRIBE,
+    DETECT_SCENES,
+    DETECT_HIGHLIGHTS,
+];
+/// Defensive bounds for engine-provided data.
 const MAX_SCENES: usize = 10_000;
+const MAX_HIGHLIGHTS: usize = 200;
+const MAX_EXPLANATION_CHARS: usize = 2_000;
+const MAX_TITLE_CHARS: usize = 300;
+const HIGHLIGHT_SIGNALS: &[&str] = &["speech", "audio", "lexical", "visual"];
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(20);
 const UPDATED_EVENT: &str = "job://updated";
@@ -54,6 +64,13 @@ enum JobPlan {
     DetectScenes {
         source: PathBuf,
         thumbnail_dir: PathBuf,
+    },
+    Highlights {
+        source: PathBuf,
+        audio: PathBuf,
+        transcript: Value,
+        scenes: Value,
+        duration_ms: Option<i64>,
     },
 }
 
@@ -107,6 +124,129 @@ fn valid_scene_thumbnail(name: &str) -> bool {
         return false;
     };
     digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+#[derive(Debug, Deserialize)]
+struct HighlightResult {
+    candidates: Vec<HighlightItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HighlightItem {
+    start_ms: i64,
+    end_ms: i64,
+    title: String,
+    summary: String,
+    category: String,
+    transcript_excerpt: String,
+    confidence: f64,
+    reason: String,
+    scores: Value,
+    rank: Option<i64>,
+}
+
+/// A validated highlight with owned strings, ready to borrow for the insert.
+struct ValidHighlight {
+    start_ms: i64,
+    end_ms: i64,
+    title: String,
+    summary: String,
+    category: String,
+    transcript_excerpt: String,
+    confidence: f64,
+    scores_json: String,
+    reason: String,
+    rank: i64,
+}
+
+fn bounded_text(value: &str, field: &str, max: usize) -> AppResult<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::validation(format!(
+            "The engine returned an empty {field}."
+        )));
+    }
+    if trimmed.chars().count() > max {
+        return Err(AppError::validation(format!(
+            "The engine returned an oversized {field}."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_scores(scores: &Value) -> AppResult<String> {
+    let components = scores
+        .get("components")
+        .and_then(Value::as_array)
+        .ok_or_else(|| AppError::validation("The engine returned no score breakdown."))?;
+    if components.len() > HIGHLIGHT_SIGNALS.len() {
+        return Err(AppError::validation(
+            "The engine returned too many score components.",
+        ));
+    }
+
+    let mut seen = HashSet::new();
+    for component in components {
+        let signal = component
+            .get("signal")
+            .and_then(Value::as_str)
+            .ok_or_else(|| AppError::validation("A score component has no signal name."))?;
+        if !HIGHLIGHT_SIGNALS.contains(&signal) || !seen.insert(signal) {
+            return Err(AppError::validation(
+                "The engine returned an unknown or repeated score signal.",
+            ));
+        }
+        for key in ["normalized", "weight", "points"] {
+            let value = component
+                .get(key)
+                .and_then(Value::as_f64)
+                .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
+                .ok_or_else(|| {
+                    AppError::validation(format!("A score component has an invalid {key}."))
+                })?;
+            let _ = value;
+        }
+    }
+
+    serde_json::to_string(scores).map_err(AppError::from)
+}
+
+fn validate_highlight(item: HighlightItem, index: usize) -> AppResult<ValidHighlight> {
+    if item.start_ms < 0 || item.end_ms <= item.start_ms {
+        return Err(AppError::validation(
+            "The engine returned an invalid highlight range.",
+        ));
+    }
+    if !item.confidence.is_finite() || !(0.0..=1.0).contains(&item.confidence) {
+        return Err(AppError::validation(
+            "The engine returned an invalid highlight confidence.",
+        ));
+    }
+
+    let rank = item.rank.unwrap_or(index as i64 + 1);
+    if rank < 1 {
+        return Err(AppError::validation(
+            "The engine returned an invalid highlight rank.",
+        ));
+    }
+
+    Ok(ValidHighlight {
+        start_ms: item.start_ms,
+        end_ms: item.end_ms,
+        title: bounded_text(&item.title, "highlight title", MAX_TITLE_CHARS)?,
+        summary: bounded_text(&item.summary, "highlight summary", MAX_EXPLANATION_CHARS)?,
+        category: bounded_text(&item.category, "highlight category", 64)?,
+        transcript_excerpt: bounded_text(
+            &item.transcript_excerpt,
+            "transcript excerpt",
+            MAX_EXPLANATION_CHARS,
+        )?,
+        confidence: item.confidence,
+        scores_json: validate_scores(&item.scores)?,
+        reason: bounded_text(&item.reason, "highlight reason", MAX_EXPLANATION_CHARS)?,
+        rank,
+    })
 }
 
 /// Bridges the Python job runner to SQLite and the UI. Every state change is
@@ -249,6 +389,36 @@ impl JobManager {
                 JobPlan::DetectScenes {
                     source: PathBuf::from(&media.path),
                     thumbnail_dir,
+                }
+            }
+            DETECT_HIGHLIGHTS => {
+                let project_directory = self.db.with_connection(|connection| {
+                    crate::database::projects::directory(connection, project_id)
+                })?;
+                let (transcript, scenes) = self.db.with_connection(|connection| {
+                    let transcript =
+                        transcripts::get_by_media(connection, &media.id)?.ok_or_else(|| {
+                            AppError::validation("Transcribe this file before finding highlights.")
+                        })?;
+                    let scenes = crate::database::scenes::list_by_media(connection, &media.id)?;
+                    Ok((transcript, scenes))
+                })?;
+
+                let transcript_json = serde_json::to_value(&transcript.segments)?;
+                let scenes_json: Vec<Value> = scenes
+                    .iter()
+                    .map(|scene| json!({ "startMs": scene.start_ms, "endMs": scene.end_ms }))
+                    .collect();
+
+                JobPlan::Highlights {
+                    source: PathBuf::from(&media.path),
+                    audio: PathBuf::from(project_directory)
+                        .join("analysis")
+                        .join("audio")
+                        .join(format!("{}.wav", media.id)),
+                    transcript: transcript_json,
+                    scenes: Value::Array(scenes_json),
+                    duration_ms: media.duration_ms,
                 }
             }
             _ => unreachable!("supported job types are matched above"),
@@ -397,39 +567,33 @@ impl JobManager {
                 model,
                 duration_ms,
             } => {
-                let now = now_rfc3339();
-                let staged = self
-                    .db
-                    .with_connection(|connection| {
-                        job_store::set_stage(connection, &job_id, "extracting audio", &now)
-                    })
-                    .unwrap_or(false);
-                if staged {
-                    self.emit_by_id(&job_id);
+                if let Err(error) = self.prepare_audio(&job_id, &source, &audio, duration_ms) {
+                    self.fail_job(&job_id, &error.to_string());
+                    return;
                 }
-
-                let extraction = (|| -> AppResult<Value> {
-                    let tools = ToolPaths::resolve(&self.app)?;
-                    audio::extract_mono_wav(
-                        &tools,
-                        &source,
-                        &audio,
-                        audio::extraction_timeout(duration_ms),
-                    )?;
-                    Ok(json!({
-                        "audioPath": audio,
-                        "modelPath": model,
-                        "language": null,
-                    }))
-                })();
-
-                match extraction {
-                    Ok(params) => params,
-                    Err(error) => {
-                        self.fail_job(&job_id, &error.to_string());
-                        return;
-                    }
+                json!({
+                    "audioPath": audio,
+                    "modelPath": model,
+                    "language": null,
+                })
+            }
+            JobPlan::Highlights {
+                source,
+                audio,
+                transcript,
+                scenes,
+                duration_ms,
+            } => {
+                if let Err(error) = self.prepare_audio(&job_id, &source, &audio, duration_ms) {
+                    self.fail_job(&job_id, &error.to_string());
+                    return;
                 }
+                json!({
+                    "audioPath": audio,
+                    "transcript": transcript,
+                    "scenes": scenes,
+                    "maxCandidates": 10,
+                })
             }
         };
 
@@ -483,6 +647,34 @@ impl JobManager {
                 .backend
                 .request("job.cancel", json!({ "jobId": job_id }), CANCEL_TIMEOUT);
         }
+    }
+
+    /// Extract canonical speech audio for a job, reporting a real stage.
+    fn prepare_audio(
+        &self,
+        job_id: &str,
+        source: &Path,
+        audio: &Path,
+        duration_ms: Option<i64>,
+    ) -> AppResult<()> {
+        let now = now_rfc3339();
+        if self
+            .db
+            .with_connection(|connection| {
+                job_store::set_stage(connection, job_id, "extracting audio", &now)
+            })
+            .unwrap_or(false)
+        {
+            self.emit_by_id(job_id);
+        }
+
+        let tools = ToolPaths::resolve(&self.app)?;
+        audio::extract_mono_wav(
+            &tools,
+            source,
+            audio,
+            audio::extraction_timeout(duration_ms),
+        )
     }
 
     fn fail_job(&self, job_id: &str, message: &str) {
@@ -683,6 +875,52 @@ impl JobManager {
                 crate::database::scenes::replace_for_media(connection, media_id, &validated, now)?;
             }
 
+            if job.job_type == DETECT_HIGHLIGHTS {
+                let media_id = job
+                    .media_id
+                    .as_deref()
+                    .ok_or_else(|| AppError::internal("The highlight job has no media file."))?;
+                let result = data.get("result").ok_or_else(|| {
+                    AppError::internal("The engine returned no highlight result.")
+                })?;
+                let parsed: HighlightResult =
+                    serde_json::from_value(result.clone()).map_err(|error| {
+                        AppError::validation(format!(
+                            "The engine returned invalid highlight data: {error}"
+                        ))
+                    })?;
+                if parsed.candidates.len() > MAX_HIGHLIGHTS {
+                    return Err(AppError::validation(
+                        "The engine returned more highlights than ClipForge can store.",
+                    ));
+                }
+
+                let valid = parsed
+                    .candidates
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, item)| validate_highlight(item, index))
+                    .collect::<AppResult<Vec<_>>>()?;
+
+                let rows: Vec<highlights::NewHighlight<'_>> = valid
+                    .iter()
+                    .map(|item| highlights::NewHighlight {
+                        start_ms: item.start_ms,
+                        end_ms: item.end_ms,
+                        title: &item.title,
+                        summary: &item.summary,
+                        category: &item.category,
+                        transcript_excerpt: &item.transcript_excerpt,
+                        confidence: item.confidence,
+                        scores_json: &item.scores_json,
+                        reason: &item.reason,
+                        rank: item.rank,
+                    })
+                    .collect();
+
+                highlights::replace_for_media(connection, &job.project_id, media_id, &rows, now)?;
+            }
+
             job_store::finish(
                 connection,
                 job_id,
@@ -833,7 +1071,12 @@ mod tests {
     fn every_supported_type_is_exposed() {
         assert_eq!(
             SUPPORTED_TYPES,
-            &[MEDIA_FINGERPRINT, TRANSCRIBE, DETECT_SCENES]
+            &[
+                MEDIA_FINGERPRINT,
+                TRANSCRIBE,
+                DETECT_SCENES,
+                DETECT_HIGHLIGHTS
+            ]
         );
     }
 

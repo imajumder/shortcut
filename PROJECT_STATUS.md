@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 5 complete)
+Last updated: 2026-12-05 (Milestone 6 complete)
 
 ## Milestones
 
@@ -11,7 +11,7 @@ Last updated: 2026-12-05 (Milestone 5 complete)
 | 3 | Python backend integration | ✅ Complete | Concurrent job manager with progress/cancel events, persisted jobs, crash recovery, frozen sidecar |
 | 4 | Transcription + audio | ✅ Complete | FFmpeg audio extraction, faster-whisper transcription, timestamped segments, stored transcripts |
 | 5 | Visual intelligence | ✅ Complete | PySceneDetect cut detection, sampled scene frames, scene strip UI |
-| 6 | Highlight intelligence | ⬜ Not started | Segmentation, scoring, explanations |
+| 6 | Highlight intelligence | ✅ Complete | Explainable weighted scoring over speech, audio, wording and scene-cut signals |
 | 7 | Editing engine | ⬜ Not started | Gated on M2 timestamp/media stability |
 | 8 | Rendering | ⬜ Not started | FFmpeg pipeline + export presets |
 | 9 | Production packaging | ⬜ Not started | PyInstaller, FFmpeg bundle, NSIS, model manager |
@@ -288,6 +288,55 @@ Python 3.14.7, OpenCV 5.1.0, PySceneDetect 0.7.3.
 - Scene thumbnails are capped at 200 per run; all boundaries are stored, and the
   UI reports how many scenes have sampled frames.
 
+## Milestone 6 — complete
+
+Implemented:
+
+- [x] `detect_highlights` job: transcript segments are grouped into windows that
+      break on pauses, scene cuts and target length; each window is scored from
+      the signals that exist for the file.
+- [x] Signals: speech pace (words per minute), audio RMS relative to the file's
+      own 90th percentile, lexical cues (question, emphasis, numbers, phrase
+      list) and scene cuts per minute when scenes exist. Missing signals are
+      excluded and weights renormalised, never guessed.
+- [x] Per-signal breakdown (`normalized`, `weight`, `points`) plus a written
+      reason, category, title, excerpt and rank for each candidate.
+- [x] Rust validation of candidate ranges, confidence, text lengths, rank and
+      score components, then atomic replacement in `highlight_candidates`.
+- [x] `list_highlights` command and a Highlights panel: confidence, signal bars,
+      unavailable-signal note, reason, excerpt and play-from-here.
+- [x] Highlights require a transcript and say so clearly; scenes are optional.
+
+### Verification performed (2026-12-05)
+
+Environment: Windows 11 (build 26300), Node 24.21, Rust 1.98.1 MSVC,
+Python 3.14.7, Whisper `tiny`, PySceneDetect 0.7.3, OpenCV 5.1.0.
+
+- `npm run check` equivalent: typecheck, ESLint, **66 Rust tests**, **45 Python
+  tests** pass; `cargo clippy --all-targets -- -D warnings` is clean.
+- Real end-to-end on a 24 s speech video with three visual scenes: highlights
+  without a transcript were refused with `VALIDATION_ERROR` / "Transcribe this
+  file before finding highlights."; after transcribe and scene detection, the
+  highlight job completed and stored 2 ranked candidates.
+- Every stored candidate had a valid range, all four signal components, weights
+  summing to 1, component points summing to the stored confidence, and a reason.
+  Example: "Speech at 182 words per minute; above-average audio energy; 2 scene
+  cuts; uses emphasis wording." at 78% confidence.
+- The UI rendered both cards with four signal bars each and Play moved the
+  player. Smoke projects and rows were removed afterwards; no process remained.
+
+### Decisions and trade-offs
+
+- Scoring is deterministic and heuristic, not a neural model. This is honest
+  about what runs today and needs no model download; semantic embeddings can be
+  added later as another explained signal.
+- Weights are fixed and documented (speech 0.35, audio 0.30, wording 0.20,
+  visual 0.15) and renormalised when a signal is absent. A candidate's score is
+  the weighted sum, so the UI can show exactly where it came from.
+- Audio energy is relative within one file, so two recordings are not
+  comparable; the reason text and bar labels say what was measured.
+- Only the top 10 candidates are kept per run, ranked by score.
+
 ## Known issues / risks
 
 - FFmpeg is verified on the dev machine but is not yet copied into the Tauri
@@ -327,8 +376,8 @@ Python 3.14.7, OpenCV 5.1.0, PySceneDetect 0.7.3.
 
 ## Next development steps
 
-1. Start M6: fuse transcript, audio and visual signals into explainable
-   highlight candidates with per-signal scores and written reasons.
-2. Persist candidates with their score breakdown and show only real results.
-3. Build the model manager (checksum-verified downloads, license display) before
-   offering larger Whisper models or extra model families.
+1. Start M7 (editing engine), now that media and timestamps are stable: create
+   clips from highlight ranges, trim segments and persist edits.
+2. Keep every edit non-destructive: clips reference source ranges; the original
+   file is never modified.
+3. Then M8 rendering with the verified `h264_mf` export path.

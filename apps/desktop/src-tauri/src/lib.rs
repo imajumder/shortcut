@@ -115,6 +115,7 @@ pub fn run() {
             commands::transcripts::get_transcript,
             commands::transcripts::get_transcription_status,
             commands::scenes::list_scenes,
+            commands::highlights::list_highlights,
         ]);
 
     let app = builder

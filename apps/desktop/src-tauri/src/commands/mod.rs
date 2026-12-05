@@ -1,4 +1,5 @@
 pub mod app_info;
+pub mod highlights;
 pub mod jobs;
 pub mod media;
 pub mod projects;

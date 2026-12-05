@@ -126,6 +126,16 @@ samples one midpoint frame per scene as a 320 px JPEG. Thumbnails are written to
 prunes older runs only after a successful one. The scene strip in the project
 workspace seeks the player when a scene is clicked.
 
+### Highlight scoring
+
+`detect_highlights` needs an existing transcript; scene detection is optional.
+Transcript segments are grouped into windows (breaking on pauses, scene cuts and
+length) and each window is scored from available signals: speech pace, audio RMS
+relative to the file, lexical cues and scene-cut density. Every component records
+its normalised value, weight and points, and missing signals are listed rather
+than guessed. The UI shows the breakdown and the written reason. Weights live in
+`services/ai-engine/src/clipforge/jobs/highlights.py`.
+
 ## Frozen engine sidecar
 
 `npm run build:engine` produces

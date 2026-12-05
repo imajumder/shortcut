@@ -18,6 +18,8 @@ versions follow Semantic Versioning.
   click-to-seek transcript panel.
 - Milestone 5 visual intelligence: PySceneDetect cut detection, sampled scene
   frames, persisted scenes and a click-to-seek scene strip.
+- Milestone 6 highlight intelligence: explainable weighted scoring over speech,
+  audio, wording and scene-cut signals with per-signal breakdowns and reasons.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -69,12 +71,17 @@ versions follow Semantic Versioning.
 - Real scene detection on a 16 s video with four distinct segments: 4 ordered
   scenes with 4 sampled JPEG frames, rendered in the scene strip, and clicking a
   scene moved the player.
+- Real highlight detection on a 24 s speech video: refused without a transcript,
+  then 2 ranked candidates with all four signals, weights summing to 1,
+  component points matching each confidence, and written reasons.
 
 ### Known limitations
 
-- Media import, playback, jobs, transcription and scene detection are implemented
-  (Milestones 2–5). Highlight scoring, the editor and export are not
-  (Milestones 6–8). The UI does not pretend otherwise.
+- Media import, playback, jobs, transcription, scene detection and highlight
+  scoring are implemented (Milestones 2–6). The editor and export are not
+  (Milestones 7–8). The UI does not pretend otherwise.
+- Highlight scoring is deterministic heuristics over real signals, not a
+  semantic model; there is no embedding-based relevance yet.
 - Scene thumbnails are capped at 200 per run and are approximate midpoint frames.
 - Only the Whisper `tiny` model is wired and there is no in-app model download
   yet; without a locally installed model the Transcribe button is disabled with

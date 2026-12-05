@@ -173,6 +173,23 @@ export interface SceneItem {
   thumbnailPath: string | null;
 }
 
+export interface HighlightRecord {
+  id: string;
+  projectId: string;
+  mediaId: string;
+  startMs: number;
+  endMs: number;
+  title: string;
+  summary: string;
+  category: string;
+  transcriptExcerpt: string;
+  confidence: number;
+  scoresJson: string;
+  reason: string;
+  rank: number | null;
+  createdAt: string;
+}
+
 export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";

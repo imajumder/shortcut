@@ -4,6 +4,7 @@ import type {
   BackendPing,
   BackendStatus,
   CreateProjectInput,
+  HighlightRecord,
   JobRecord,
   MediaCapabilities,
   MediaFile,
@@ -67,6 +68,9 @@ export const api = {
 
   listScenes: (mediaId: string) =>
     invoke<SceneItem[]>("list_scenes", { mediaId }),
+
+  listHighlights: (mediaId: string) =>
+    invoke<HighlightRecord[]>("list_highlights", { mediaId }),
 };
 
 export class ApiError extends Error {

@@ -1941,6 +1941,145 @@ button:disabled {
   font-size: 10px;
 }
 
+/* Highlight candidates */
+
+.highlight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.highlight-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.highlight-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.highlight-card__rank {
+  flex: none;
+  padding-top: 2px;
+  color: var(--accent-soft);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.highlight-card__title {
+  flex: 1;
+  min-width: 0;
+}
+
+.highlight-card__title h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.highlight-card__title p {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  text-transform: capitalize;
+}
+
+.highlight-card__score {
+  flex: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.highlight-card__score small {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.signal-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.signal {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 8px;
+}
+
+.signal__label {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.signal__track {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg-input);
+}
+
+.signal__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent-strong), var(--accent-soft));
+}
+
+.signal__value {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-align: right;
+}
+
+.highlight-card__note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.highlight-card__reason {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.highlight-card__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.highlight-card__excerpt {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .media-stage__empty {
   display: grid;
   place-items: center;

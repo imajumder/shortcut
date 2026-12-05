@@ -4,6 +4,7 @@ import type {
   AppInfo,
   BackendStatus,
   CreateProjectInput,
+  HighlightRecord,
   JobRecord,
   MediaFile,
   Project,
@@ -53,6 +54,11 @@ interface AppStore {
   scenesState: LoadState;
   scenesError: string | null;
 
+  highlights: HighlightRecord[];
+  highlightsForId: string | null;
+  highlightsState: LoadState;
+  highlightsError: string | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -80,6 +86,7 @@ interface AppStore {
   loadTranscriptionStatus: () => Promise<void>;
   loadTranscript: (mediaId: string) => Promise<void>;
   loadScenes: (mediaId: string) => Promise<void>;
+  loadHighlights: (mediaId: string) => Promise<void>;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -128,6 +135,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   scenesForId: null,
   scenesState: "idle",
   scenesError: null,
+
+  highlights: [],
+  highlightsForId: null,
+  highlightsState: "idle",
+  highlightsError: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -228,6 +240,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       scenesForId: null,
       scenesState: "idle",
       scenesError: null,
+      highlights: [],
+      highlightsForId: null,
+      highlightsState: "idle",
+      highlightsError: null,
     });
     await Promise.all([get().loadMedia(projectId), get().loadJobs(projectId)]);
   },
@@ -246,6 +262,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       scenesForId: null,
       scenesState: "idle",
       scenesError: null,
+      highlights: [],
+      highlightsForId: null,
+      highlightsState: "idle",
+      highlightsError: null,
     }),
 
   loadMedia: async (projectId) => {
@@ -385,6 +405,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (job.status === "completed" && job.jobType === "detect_scenes" && job.mediaId) {
       void get().loadScenes(job.mediaId);
     }
+    if (job.status === "completed" && job.jobType === "detect_highlights" && job.mediaId) {
+      void get().loadHighlights(job.mediaId);
+    }
   },
 
   loadTranscriptionStatus: async () => {
@@ -417,6 +440,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (error) {
       if (get().scenesForId !== mediaId) return;
       set({ scenesState: "error", scenesError: toApiError(error).message });
+    }
+  },
+
+  loadHighlights: async (mediaId) => {
+    set({
+      highlightsForId: mediaId,
+      highlights: [],
+      highlightsState: "loading",
+      highlightsError: null,
+    });
+    try {
+      const highlights = await api.listHighlights(mediaId);
+      if (get().highlightsForId !== mediaId) return;
+      set({ highlights, highlightsState: "ready" });
+    } catch (error) {
+      if (get().highlightsForId !== mediaId) return;
+      set({
+        highlightsState: "error",
+        highlightsError: toApiError(error).message,
+      });
     }
   },
 

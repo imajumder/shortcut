@@ -7,10 +7,10 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** Milestones 1–4 (desktop shell, project system, Python
-> IPC foundation, local media import/playback, the background job engine, and
-> local speech transcription) are implemented and verified on Windows 11. Scene
-> analysis, highlight detection, the editor and export are the next milestones.
+> **Status: early alpha.** Milestones 1–5 (desktop shell, project system, Python
+> IPC foundation, local media import/playback, the background job engine, local
+> speech transcription, and scene detection) are implemented and verified on
+> Windows 11. Highlight scoring, the editor and export are the next milestones.
 > The app never displays mock results; unfinished features are not exposed as
 > buttons.
 

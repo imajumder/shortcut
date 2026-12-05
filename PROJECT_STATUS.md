@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 4 complete)
+Last updated: 2026-12-05 (Milestone 5 complete)
 
 ## Milestones
 
@@ -10,7 +10,7 @@ Last updated: 2026-12-05 (Milestone 4 complete)
 | 2 | Media engine | ✅ Complete | FFmpeg pin/fetch, FFprobe metadata, thumbnails, playback, removal verified with real media |
 | 3 | Python backend integration | ✅ Complete | Concurrent job manager with progress/cancel events, persisted jobs, crash recovery, frozen sidecar |
 | 4 | Transcription + audio | ✅ Complete | FFmpeg audio extraction, faster-whisper transcription, timestamped segments, stored transcripts |
-| 5 | Visual intelligence | ⬜ Not started | PySceneDetect + frame sampling |
+| 5 | Visual intelligence | ✅ Complete | PySceneDetect cut detection, sampled scene frames, scene strip UI |
 | 6 | Highlight intelligence | ⬜ Not started | Segmentation, scoring, explanations |
 | 7 | Editing engine | ⬜ Not started | Gated on M2 timestamp/media stability |
 | 8 | Rendering | ⬜ Not started | FFmpeg pipeline + export presets |
@@ -237,6 +237,57 @@ Python 3.14.7, no CUDA device, Whisper `tiny` model installed locally.
 - A transcript is saved before the job is marked completed. If saving fails the
   job is reported failed rather than completed without data.
 
+## Milestone 5 — complete
+
+Implemented:
+
+- [x] `detect_scenes` job: PySceneDetect `ContentDetector` (threshold 27) decodes
+      the video once with real frame-based progress; cancellation unwinds the
+      detection pass.
+- [x] Representative-frame sampling: the midpoint of each scene is seeked and
+      written as a 320 px JPEG with fixed `scene-NNNN.jpg` names into a
+      per-run folder resolved by Rust. Capped at 200 frames per run.
+- [x] Rust persistence: scenes are validated (ordered ranges, fixed file names,
+      existing files inside the run folder) and stored in `scenes`; the
+      previously stored run's folder is pruned only after success, and a
+      failed/cancelled run's partial folder is removed.
+- [x] `list_scenes` command resolves thumbnails from the project directory and
+      allow-lists them for the asset protocol only when the file exists.
+- [x] Scene strip in the project workspace: thumbnail, start time, click to
+      seek the player; detect/cancel controls with real progress.
+- [x] Removing media also deletes its derived scene previews and extracted
+      audio (never the source).
+
+### Verification performed (2026-12-05)
+
+Environment: Windows 11 (build 26300), Node 24.21, Rust 1.98.1 MSVC,
+Python 3.14.7, OpenCV 5.1.0, PySceneDetect 0.7.3.
+
+- `npm run check` equivalent: typecheck, ESLint, **65 Rust tests**, **37 Python
+  tests** pass; `cargo clippy --all-targets -- -D warnings` is clean.
+- Real end-to-end detection on a 16 s video with four visually distinct
+  segments: exactly 4 ordered scenes (0–4 s, 4–8 s, 8–12 s, 12–16 s), 4 sampled
+  JPEG frames, and the scene strip rendered 4 cards whose images loaded. Clicking
+  a scene moved the player position.
+- The first synthetic video produced only 2 scenes; PySceneDetect independently
+  detected the same single cut, so the threshold was left at its default rather
+  than weakened to force a test to pass.
+- Scene rows and thumbnails persisted in SQLite after the app closed.
+- Smoke projects, database rows and temp media were removed afterwards; no
+  orphaned process remained.
+
+### Decisions and trade-offs
+
+- The engine writes sampled JPEGs, but only into a directory chosen by Rust and
+  only with fixed names validated again on receipt. This avoids hundreds of
+  extra FFmpeg processes while keeping renderer input out of path decisions.
+- Each run uses its own subfolder (`analysis/scenes/<media>/<job>`), so a
+  cancelled run can never corrupt the last good thumbnails.
+- The default content threshold is kept. If a video's cuts are not detected, the
+  UI shows the real scene count instead of inventing boundaries.
+- Scene thumbnails are capped at 200 per run; all boundaries are stored, and the
+  UI reports how many scenes have sampled frames.
+
 ## Known issues / risks
 
 - FFmpeg is verified on the dev machine but is not yet copied into the Tauri
@@ -250,6 +301,11 @@ Python 3.14.7, no CUDA device, Whisper `tiny` model installed locally.
 - Dev machine has Python **3.14**; the full ML stack (faster-whisper,
   CTranslate2, onnxruntime) installs and runs there, but the release still pins
   Python 3.12.
+- The `scenedetect` package pulls in the GUI `opencv-python` in addition to the
+  headless build. Release packaging should exclude the GUI copy; it is not
+  imported by the engine.
+- Scene thumbnails are capped at 200 per run, and a scene thumbnail is only an
+  approximate midpoint frame (OpenCV seeks to the nearest decodable frame).
 - Only the Whisper `tiny` model is wired; there is no in-app model download yet,
   so transcription is unavailable on a machine without a pre-installed model.
 - The frozen engine is built but not yet wired into the Tauri release bundle or
@@ -271,8 +327,8 @@ Python 3.14.7, no CUDA device, Whisper `tiny` model installed locally.
 
 ## Next development steps
 
-1. Start M5: scene detection and frame sampling with PySceneDetect, storing real
-   scene boundaries and thumbnails.
-2. Then M6: transcript/audio/visual signal fusion with explainable scoring.
+1. Start M6: fuse transcript, audio and visual signals into explainable
+   highlight candidates with per-signal scores and written reasons.
+2. Persist candidates with their score breakdown and show only real results.
 3. Build the model manager (checksum-verified downloads, license display) before
    offering larger Whisper models or extra model families.

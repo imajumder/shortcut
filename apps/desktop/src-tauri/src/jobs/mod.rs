@@ -24,8 +24,11 @@ use crate::time::now_rfc3339;
 /// registered here and implemented in Python before the UI may offer them.
 pub const MEDIA_FINGERPRINT: &str = "media_fingerprint";
 pub const TRANSCRIBE: &str = "transcribe";
+pub const DETECT_SCENES: &str = "detect_scenes";
 
-const SUPPORTED_TYPES: &[&str] = &[MEDIA_FINGERPRINT, TRANSCRIBE];
+const SUPPORTED_TYPES: &[&str] = &[MEDIA_FINGERPRINT, TRANSCRIBE, DETECT_SCENES];
+/// Defensive bounds for engine-provided scene data.
+const MAX_SCENES: usize = 10_000;
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(20);
 const UPDATED_EVENT: &str = "job://updated";
@@ -47,6 +50,10 @@ enum JobPlan {
         audio: PathBuf,
         model: PathBuf,
         duration_ms: Option<i64>,
+    },
+    DetectScenes {
+        source: PathBuf,
+        thumbnail_dir: PathBuf,
     },
 }
 
@@ -75,6 +82,31 @@ struct TranscriptionSegment {
     end_ms: i64,
     text: String,
     confidence: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SceneResult {
+    scenes: Vec<SceneItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SceneItem {
+    start_ms: i64,
+    end_ms: i64,
+    thumbnail: Option<String>,
+}
+
+/// Fixed `scene-NNNN.jpg` names only; the engine cannot choose arbitrary paths.
+fn valid_scene_thumbnail(name: &str) -> bool {
+    let Some(digits) = name
+        .strip_prefix("scene-")
+        .and_then(|rest| rest.strip_suffix(".jpg"))
+    else {
+        return false;
+    };
+    digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Bridges the Python job runner to SQLite and the UI. Every state change is
@@ -175,6 +207,7 @@ impl JobManager {
             ));
         }
 
+        let job_id = Uuid::new_v4().to_string();
         let plan = match job_type {
             MEDIA_FINGERPRINT => JobPlan::Direct {
                 params: json!({ "path": media.path }),
@@ -202,12 +235,28 @@ impl JobManager {
                     duration_ms: media.duration_ms,
                 }
             }
+            DETECT_SCENES => {
+                let project_directory = self.db.with_connection(|connection| {
+                    crate::database::projects::directory(connection, project_id)
+                })?;
+                // Each run writes into its own folder so a cancelled or failed
+                // run can never corrupt the thumbnails of the last good one.
+                let thumbnail_dir = PathBuf::from(project_directory)
+                    .join("analysis")
+                    .join("scenes")
+                    .join(&media.id)
+                    .join(&job_id);
+                JobPlan::DetectScenes {
+                    source: PathBuf::from(&media.path),
+                    thumbnail_dir,
+                }
+            }
             _ => unreachable!("supported job types are matched above"),
         };
 
         let now = now_rfc3339();
         let record = JobRecord {
-            id: Uuid::new_v4().to_string(),
+            id: job_id,
             project_id: project_id.to_string(),
             media_id: Some(media.id.clone()),
             job_type: job_type.to_string(),
@@ -335,6 +384,13 @@ impl JobManager {
 
         let params = match plan {
             JobPlan::Direct { params } => params,
+            JobPlan::DetectScenes {
+                source,
+                thumbnail_dir,
+            } => json!({
+                "path": source,
+                "thumbnailDir": thumbnail_dir,
+            }),
             JobPlan::Transcribe {
                 source,
                 audio,
@@ -485,18 +541,39 @@ impl JobManager {
 
         if is_terminal_event(event) {
             self.clear_pending_cancel(job_id);
+            if matches!(event, "job.failed" | "job.cancelled") {
+                if let Ok(Some(job)) = self
+                    .db
+                    .with_connection(|connection| job_store::get(connection, job_id))
+                {
+                    if job.job_type == DETECT_SCENES {
+                        if let Some(media_id) = job.media_id.as_deref() {
+                            self.remove_scene_run(&job.project_id, media_id, job_id);
+                        }
+                    }
+                }
+            }
         }
         self.emit_by_id(job_id);
     }
 
-    /// Persist structured results (transcripts) before marking the job done.
-    /// If saving fails the job is reported failed instead of completed.
+    /// Persist structured results (transcripts, scenes) before marking the job
+    /// done. If saving fails the job is reported failed instead of completed.
     fn handle_completed(&self, job_id: &str, data: &Value, now: &str) {
         let result_json = data.get("result").map(Value::to_string);
 
-        let outcome = self.db.with_connection(|connection| -> AppResult<()> {
-            let job = job_store::require(connection, job_id)?;
+        let job = match self
+            .db
+            .with_connection(|connection| job_store::require(connection, job_id))
+        {
+            Ok(job) => job,
+            Err(error) => {
+                log::warn!("Could not read completed job {job_id}: {error}");
+                return;
+            }
+        };
 
+        let outcome = self.db.with_connection(|connection| -> AppResult<()> {
             if job.job_type == TRANSCRIBE {
                 let media_id = job.media_id.as_deref().ok_or_else(|| {
                     AppError::internal("The transcription job has no media file.")
@@ -548,6 +625,64 @@ impl JobManager {
                 )?;
             }
 
+            if job.job_type == DETECT_SCENES {
+                let media_id = job.media_id.as_deref().ok_or_else(|| {
+                    AppError::internal("The scene-detection job has no media file.")
+                })?;
+                let result = data
+                    .get("result")
+                    .ok_or_else(|| AppError::internal("The engine returned no scene result."))?;
+                let parsed: SceneResult =
+                    serde_json::from_value(result.clone()).map_err(|error| {
+                        AppError::validation(format!(
+                            "The engine returned invalid scene data: {error}"
+                        ))
+                    })?;
+                if parsed.scenes.len() > MAX_SCENES {
+                    return Err(AppError::validation(
+                        "The engine returned more scenes than ClipForge can store.",
+                    ));
+                }
+
+                let project_directory =
+                    crate::database::projects::directory(connection, &job.project_id)
+                        .map(std::path::PathBuf::from)?;
+                let run_directory = project_directory
+                    .join("analysis")
+                    .join("scenes")
+                    .join(media_id)
+                    .join(job_id);
+
+                let mut validated = Vec::with_capacity(parsed.scenes.len());
+                for scene in &parsed.scenes {
+                    if scene.start_ms < 0 || scene.end_ms <= scene.start_ms {
+                        return Err(AppError::validation(
+                            "The engine returned an invalid scene range.",
+                        ));
+                    }
+                    let thumbnail = match &scene.thumbnail {
+                        Some(name) => {
+                            if !valid_scene_thumbnail(name) {
+                                return Err(AppError::validation(
+                                    "The engine returned an invalid scene thumbnail name.",
+                                ));
+                            }
+                            let file = run_directory.join(name);
+                            if !file.is_file() {
+                                return Err(AppError::validation(format!(
+                                    "The scene thumbnail {name} is missing."
+                                )));
+                            }
+                            Some(format!("analysis/scenes/{media_id}/{job_id}/{name}"))
+                        }
+                        None => None,
+                    };
+                    validated.push((scene.start_ms, scene.end_ms, thumbnail));
+                }
+
+                crate::database::scenes::replace_for_media(connection, media_id, &validated, now)?;
+            }
+
             job_store::finish(
                 connection,
                 job_id,
@@ -559,11 +694,88 @@ impl JobManager {
             Ok(())
         });
 
-        if let Err(error) = outcome {
-            let message = format!("The job finished but its result could not be saved: {error}");
-            let _ = self.db.with_connection(|connection| {
-                job_store::finish(connection, job_id, STATUS_FAILED, None, Some(&message), now)
-            });
+        match outcome {
+            Ok(()) => {
+                if job.job_type == DETECT_SCENES {
+                    if let Some(media_id) = job.media_id.as_deref() {
+                        self.prune_scene_runs(&job.project_id, media_id, job_id);
+                    }
+                }
+            }
+            Err(error) => {
+                let message =
+                    format!("The job finished but its result could not be saved: {error}");
+                let _ = self.db.with_connection(|connection| {
+                    job_store::finish(connection, job_id, STATUS_FAILED, None, Some(&message), now)
+                });
+                if job.job_type == DETECT_SCENES {
+                    if let Some(media_id) = job.media_id.as_deref() {
+                        self.remove_scene_run(&job.project_id, media_id, job_id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn scene_run_base(&self, project_id: &str, media_id: &str) -> Option<std::path::PathBuf> {
+        let directory = self
+            .db
+            .with_connection(|connection| {
+                crate::database::projects::directory(connection, project_id)
+            })
+            .ok()?;
+        Some(
+            std::path::PathBuf::from(directory)
+                .join("analysis")
+                .join("scenes")
+                .join(media_id),
+        )
+    }
+
+    /// Delete every scene run folder except `keep_job` (the run just stored).
+    fn prune_scene_runs(&self, project_id: &str, media_id: &str, keep_job: &str) {
+        let Some(base) = self.scene_run_base(project_id, media_id) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(&base) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() || path.file_name().and_then(|name| name.to_str()) == Some(keep_job) {
+                continue;
+            }
+            if !crate::filesystem::is_path_within(&base, &path) {
+                log::warn!(
+                    "Refusing to remove a scene folder outside the project: {}",
+                    path.display()
+                );
+                continue;
+            }
+            if let Err(error) = std::fs::remove_dir_all(&path) {
+                log::warn!(
+                    "Could not remove the old scene folder {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    /// Delete one run folder's partial thumbnails after a failure or cancel.
+    /// Scenes stored by an earlier successful run keep their own folder.
+    fn remove_scene_run(&self, project_id: &str, media_id: &str, job_id: &str) {
+        let Some(base) = self.scene_run_base(project_id, media_id) else {
+            return;
+        };
+        let path = base.join(job_id);
+        if !path.is_dir() || !crate::filesystem::is_path_within(&base, &path) {
+            return;
+        }
+        if let Err(error) = std::fs::remove_dir_all(&path) {
+            log::warn!(
+                "Could not remove the partial scene folder {}: {error}",
+                path.display()
+            );
         }
     }
 
@@ -619,6 +831,22 @@ mod tests {
 
     #[test]
     fn every_supported_type_is_exposed() {
-        assert_eq!(SUPPORTED_TYPES, &[MEDIA_FINGERPRINT, TRANSCRIBE]);
+        assert_eq!(
+            SUPPORTED_TYPES,
+            &[MEDIA_FINGERPRINT, TRANSCRIBE, DETECT_SCENES]
+        );
+    }
+
+    #[test]
+    fn accepts_only_fixed_scene_thumbnail_names() {
+        assert!(valid_scene_thumbnail("scene-0000.jpg"));
+        assert!(valid_scene_thumbnail("scene-0199.jpg"));
+        assert!(!valid_scene_thumbnail("scene-1.jpg"));
+        assert!(!valid_scene_thumbnail("scene-00001.jpg"));
+        assert!(!valid_scene_thumbnail("scene-0000.png"));
+        assert!(!valid_scene_thumbnail("../scene-0000.jpg"));
+        assert!(!valid_scene_thumbnail(r"..\scene-0000.jpg"));
+        assert!(!valid_scene_thumbnail("thumb.jpg"));
+        assert!(!valid_scene_thumbnail("scene-abcd.jpg"));
     }
 }

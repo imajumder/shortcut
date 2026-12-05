@@ -111,6 +111,7 @@ Rules:
 | `database/` | Connection, migrations, typed project/media/job queries |
 | `media/` | Tool discovery, FFprobe parsing, thumbnails, import/removal |
 | `jobs/` | Job dispatch, event persistence, cancellation, crash recovery |
+| `database/scenes.rs` | Scene rows and per-run thumbnail reference swapping |
 | `process/` | Python lifecycle, JSONL encoder/decoder, pending requests |
 | `filesystem/` | Atomic writes, filename sanitisation, project tree |
 | `capabilities.rs` | CPU/RAM/disk/GPU probe (sysinfo + DXGI) |

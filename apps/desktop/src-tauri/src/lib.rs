@@ -114,6 +114,7 @@ pub fn run() {
             commands::jobs::cancel_job,
             commands::transcripts::get_transcript,
             commands::transcripts::get_transcription_status,
+            commands::scenes::list_scenes,
         ]);
 
     let app = builder

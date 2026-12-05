@@ -304,6 +304,10 @@ export function ProjectDetail() {
     (state) => state.loadTranscriptionStatus,
   );
   const loadTranscript = useAppStore((state) => state.loadTranscript);
+  const scenes = useAppStore((state) => state.scenes);
+  const scenesState = useAppStore((state) => state.scenesState);
+  const scenesError = useAppStore((state) => state.scenesError);
+  const loadScenes = useAppStore((state) => state.loadScenes);
   const revealProject = useAppStore((state) => state.revealProject);
   const pushToast = useAppStore((state) => state.pushToast);
 
@@ -343,19 +347,25 @@ export function ProjectDetail() {
     selectedJobs.find((job) => job.jobType === "media_fingerprint") ?? null;
   const transcribeJob =
     selectedJobs.find((job) => job.jobType === "transcribe") ?? null;
+  const sceneJob =
+    selectedJobs.find((job) => job.jobType === "detect_scenes") ?? null;
   const activeFingerprint =
     fingerprintJob && isActiveJob(fingerprintJob) ? fingerprintJob : null;
   const activeTranscribe =
     transcribeJob && isActiveJob(transcribeJob) ? transcribeJob : null;
+  const activeSceneJob =
+    sceneJob && isActiveJob(sceneJob) ? sceneJob : null;
   const fingerprint =
     fingerprintJob?.status === "completed"
       ? parseFingerprint(fingerprintJob.resultJson)
       : null;
 
-  // Load the saved transcript whenever the selected media changes.
+  // Load the saved transcript and scenes whenever the selected media changes.
   useEffect(() => {
-    if (selected?.id) void loadTranscript(selected.id);
-  }, [selected?.id, loadTranscript]);
+    if (!selected?.id) return;
+    void loadTranscript(selected.id);
+    void loadScenes(selected.id);
+  }, [selected?.id, loadTranscript, loadScenes]);
 
   const seekTo = (ms: number) => {
     const player =
@@ -768,6 +778,90 @@ export function ProjectDetail() {
                     error={transcriptError}
                     onSeek={seekTo}
                   />
+                </div>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Scenes</span>
+                      <p>
+                        Detects visual cuts on this computer and samples one
+                        frame per scene. Click a scene to jump to it.
+                      </p>
+                    </div>
+                    {activeSceneJob ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<Square size={13} />}
+                        onClick={() => void cancelJob(activeSceneJob.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Film size={15} />}
+                        onClick={() => void startJob(selected.id, "detect_scenes")}
+                      >
+                        Detect scenes
+                      </Button>
+                    )}
+                  </div>
+
+                  {sceneJob ? (
+                    <JobStatusView job={sceneJob} label="Scene detection progress" />
+                  ) : null}
+
+                  {scenesError ? (
+                    <p className="job-status__error">{scenesError}</p>
+                  ) : null}
+
+                  {scenesState === "loading" && scenes.length === 0 ? (
+                    <p className="job-panel__hint">Loading scenes…</p>
+                  ) : scenes.length === 0 ? (
+                    <p className="job-panel__hint">
+                      No scenes detected yet. Detection stores real cut
+                      boundaries from the decoded video.
+                    </p>
+                  ) : (
+                    <>
+                      <p className="job-panel__hint">
+                        {scenes.length} scene{scenes.length === 1 ? "" : "s"} ·{" "}
+                        {scenes.filter((scene) => scene.thumbnailPath).length}{" "}
+                        with sampled frames
+                      </p>
+                      <div className="scene-strip">
+                        {scenes.map((scene, index) => (
+                          <button
+                            key={scene.id}
+                            type="button"
+                            className="scene-card"
+                            onClick={() => seekTo(scene.startMs)}
+                            title={`Play from ${formatDuration(scene.startMs)}`}
+                          >
+                            <span className="scene-card__frame">
+                              {scene.thumbnailPath ? (
+                                <img
+                                  src={convertFileSrc(scene.thumbnailPath)}
+                                  alt=""
+                                  loading="lazy"
+                                />
+                              ) : (
+                                <span className="scene-card__placeholder">
+                                  #{index + 1}
+                                </span>
+                              )}
+                            </span>
+                            <span className="scene-card__time">
+                              {formatDuration(scene.startMs)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <div className="media-stage__footnote">

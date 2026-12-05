@@ -165,6 +165,14 @@ export interface TranscriptRecord {
   segments: TranscriptSegment[];
 }
 
+export interface SceneItem {
+  id: string;
+  mediaId: string;
+  startMs: number;
+  endMs: number;
+  thumbnailPath: string | null;
+}
+
 export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";

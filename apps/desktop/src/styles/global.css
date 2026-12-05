@@ -1888,6 +1888,59 @@ button:disabled {
   font-size: 10px;
 }
 
+.scene-strip {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+}
+
+.scene-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: none;
+  width: 116px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.scene-card:hover {
+  border-color: var(--accent-border);
+  color: var(--text);
+}
+
+.scene-card__frame {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0a0c10;
+  color: var(--text-muted);
+}
+
+.scene-card__frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scene-card__placeholder {
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.scene-card__time {
+  padding: 3px 6px 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
 .media-stage__empty {
   display: grid;
   place-items: center;

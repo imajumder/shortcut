@@ -8,11 +8,11 @@ import type {
   MediaCapabilities,
   MediaFile,
   Project,
+  SceneItem,
   SystemCapabilities,
   TranscriptRecord,
   TranscriptionStatus,
 } from "../types";
-
 /**
  * The only place the renderer talks to Tauri. Screens and stores call these
  * functions; they never call `invoke` directly.
@@ -64,6 +64,9 @@ export const api = {
 
   getTranscript: (mediaId: string) =>
     invoke<TranscriptRecord | null>("get_transcript", { mediaId }),
+
+  listScenes: (mediaId: string) =>
+    invoke<SceneItem[]>("list_scenes", { mediaId }),
 };
 
 export class ApiError extends Error {

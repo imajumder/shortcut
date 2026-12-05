@@ -237,6 +237,28 @@ pub fn remove_media(state: State<'_, AppState>, media_id: String) -> AppResult<(
         }
     }
 
+    // Analysis artifacts derived from this media are safe to delete; the
+    // source file never is.
+    let scenes_dir = project_directory
+        .join("analysis")
+        .join("scenes")
+        .join(&record.id);
+    if scenes_dir.is_dir() && filesystem::is_path_within(&project_directory, &scenes_dir) {
+        if let Err(error) = std::fs::remove_dir_all(&scenes_dir) {
+            log::warn!("Could not remove scene previews: {error}");
+        }
+    }
+
+    let audio_path = project_directory
+        .join("analysis")
+        .join("audio")
+        .join(format!("{}.wav", record.id));
+    if audio_path.is_file() && filesystem::is_path_within(&project_directory, &audio_path) {
+        if let Err(error) = std::fs::remove_file(&audio_path) {
+            log::warn!("Could not remove extracted audio: {error}");
+        }
+    }
+
     Ok(())
 }
 

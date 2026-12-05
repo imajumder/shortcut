@@ -16,6 +16,8 @@ versions follow Semantic Versioning.
 - Milestone 4 audio + transcription: FFmpeg audio extraction, local
   faster-whisper transcription, timestamped segments stored in SQLite, and a
   click-to-seek transcript panel.
+- Milestone 5 visual intelligence: PySceneDetect cut detection, sampled scene
+  frames, persisted scenes and a click-to-seek scene strip.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -64,12 +66,16 @@ versions follow Semantic Versioning.
 - Real transcription of synthesized speech through the app: language `en`, two
   ordered timestamped segments and text matching the spoken content, with
   cancellation sticking and the transcript surviving a restart.
+- Real scene detection on a 16 s video with four distinct segments: 4 ordered
+  scenes with 4 sampled JPEG frames, rendered in the scene strip, and clicking a
+  scene moved the player.
 
 ### Known limitations
 
-- Media import, playback, jobs and transcription are implemented (Milestones
-  2–4). Scene detection, highlight scoring, the editor and export are not
-  (Milestones 5–8). The UI does not pretend otherwise.
+- Media import, playback, jobs, transcription and scene detection are implemented
+  (Milestones 2–5). Highlight scoring, the editor and export are not
+  (Milestones 6–8). The UI does not pretend otherwise.
+- Scene thumbnails are capped at 200 per run and are approximate midpoint frames.
 - Only the Whisper `tiny` model is wired and there is no in-app model download
   yet; without a locally installed model the Transcribe button is disabled with
   an explanation.

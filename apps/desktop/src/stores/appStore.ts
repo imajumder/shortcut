@@ -7,6 +7,7 @@ import type {
   JobRecord,
   MediaFile,
   Project,
+  SceneItem,
   SystemCapabilities,
   ToastMessage,
   TranscriptRecord,
@@ -47,6 +48,11 @@ interface AppStore {
   transcriptState: LoadState;
   transcriptError: string | null;
 
+  scenes: SceneItem[];
+  scenesForId: string | null;
+  scenesState: LoadState;
+  scenesError: string | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -73,6 +79,7 @@ interface AppStore {
   applyJobUpdate: (job: JobRecord) => void;
   loadTranscriptionStatus: () => Promise<void>;
   loadTranscript: (mediaId: string) => Promise<void>;
+  loadScenes: (mediaId: string) => Promise<void>;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -116,6 +123,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   transcriptForId: null,
   transcriptState: "idle",
   transcriptError: null,
+
+  scenes: [],
+  scenesForId: null,
+  scenesState: "idle",
+  scenesError: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -212,6 +224,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       jobs: [],
       jobsState: "idle",
       jobsError: null,
+      scenes: [],
+      scenesForId: null,
+      scenesState: "idle",
+      scenesError: null,
     });
     await Promise.all([get().loadMedia(projectId), get().loadJobs(projectId)]);
   },
@@ -226,6 +242,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       jobs: [],
       jobsState: "idle",
       jobsError: null,
+      scenes: [],
+      scenesForId: null,
+      scenesState: "idle",
+      scenesError: null,
     }),
 
   loadMedia: async (projectId) => {
@@ -362,6 +382,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
     ) {
       void get().loadTranscript(job.mediaId);
     }
+    if (job.status === "completed" && job.jobType === "detect_scenes" && job.mediaId) {
+      void get().loadScenes(job.mediaId);
+    }
   },
 
   loadTranscriptionStatus: async () => {
@@ -377,6 +400,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
           reason: toApiError(error).message,
         },
       });
+    }
+  },
+
+  loadScenes: async (mediaId) => {
+    set({
+      scenesForId: mediaId,
+      scenes: [],
+      scenesState: "loading",
+      scenesError: null,
+    });
+    try {
+      const scenes = await api.listScenes(mediaId);
+      if (get().scenesForId !== mediaId) return;
+      set({ scenes, scenesState: "ready" });
+    } catch (error) {
+      if (get().scenesForId !== mediaId) return;
+      set({ scenesState: "error", scenesError: toApiError(error).message });
     }
   },
 

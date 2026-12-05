@@ -1,6 +1,7 @@
 pub mod jobs;
 pub mod media;
 pub mod projects;
+pub mod scenes;
 pub mod schema;
 pub mod transcripts;
 

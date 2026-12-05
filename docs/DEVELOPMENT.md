@@ -117,6 +117,15 @@ Native ML libraries are imported on the protocol thread before a worker starts.
 Importing them inside a worker while the main thread blocks on stdin can deadlock
 on Windows, so job definitions may carry a `prepare` hook.
 
+### Scene detection
+
+`detect_scenes` runs PySceneDetect's content detector over the video and then
+samples one midpoint frame per scene as a 320 px JPEG. Thumbnails are written to
+`<project>/analysis/scenes/<media>/<job>/` (a folder per run) with fixed
+`scene-NNNN.jpg` names; Rust validates every name and file before storing it and
+prunes older runs only after a successful one. The scene strip in the project
+workspace seeks the player when a scene is clicked.
+
 ## Frozen engine sidecar
 
 `npm run build:engine` produces

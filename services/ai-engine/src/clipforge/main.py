@@ -26,6 +26,7 @@ from clipforge.api.router import MethodNotFound, RequestError, Router
 from clipforge.core.logging import configure_logging
 from clipforge.jobs import JobManager
 from clipforge.jobs import fingerprint as fingerprint_job
+from clipforge.jobs import scenes as scenes_job
 from clipforge.jobs import transcription as transcription_job
 from clipforge.protocol import ErrorBody, Event, Request, Response
 
@@ -132,6 +133,7 @@ def serve(
         jobs = JobManager(frames.event)
         fingerprint_job.register(jobs)
         transcription_job.register(jobs)
+        scenes_job.register(jobs)
     if router is None:
         router = Router(jobs=jobs)
 

@@ -1,11 +1,15 @@
+mod automation;
 mod capabilities;
+mod captions;
 mod commands;
 mod database;
 mod error;
 mod filesystem;
 mod jobs;
 mod media;
+mod models;
 mod paths;
+mod pipelines;
 mod process;
 mod render;
 mod state;
@@ -16,8 +20,10 @@ use std::sync::Arc;
 use tauri::{Manager, RunEvent};
 use tauri_plugin_log::{Target, TargetKind};
 
+use crate::models::ModelManager;
+use crate::paths::AppPaths;
 use database::Database;
-use paths::AppPaths;
+use pipelines::PipelineManager;
 use process::BackendManager;
 use render::ExportManager;
 use state::AppState;
@@ -79,6 +85,23 @@ pub fn run() {
                 Err(error) => log::warn!("Could not recover interrupted exports: {error}"),
             }
 
+            let models = ModelManager::new(app.handle().clone(), paths.models_dir.clone());
+
+            // The pipeline listens to terminal job/export events. Hooks are
+            // installed before any run can start.
+            let pipelines = PipelineManager::new(
+                app.handle().clone(),
+                database.clone(),
+                Arc::clone(&jobs),
+                Arc::clone(&exports),
+            );
+            pipelines.install_hooks();
+            match pipelines.recover_interrupted() {
+                Ok(0) => {}
+                Ok(count) => log::warn!("Marked {count} interrupted pipeline run(s) as failed."),
+                Err(error) => log::warn!("Could not recover interrupted pipeline runs: {error}"),
+            }
+
             // Verify the JSONL handshake in the background so a broken engine
             // is surfaced in the logs and status without blocking the window.
             let handshake_backend = Arc::clone(&backend);
@@ -101,6 +124,8 @@ pub fn run() {
                 backend,
                 jobs,
                 exports,
+                models,
+                pipelines,
             });
 
             log::info!("ClipForge AI {} started.", env!("CARGO_PKG_VERSION"));
@@ -136,6 +161,21 @@ pub fn run() {
             commands::exports::start_export,
             commands::exports::cancel_export,
             commands::exports::reveal_export,
+            commands::models::list_models,
+            commands::models::install_model,
+            commands::models::cancel_model_install,
+            commands::models::remove_model,
+            commands::subtitles::get_clip_captions,
+            commands::subtitles::generate_clip_captions,
+            commands::subtitles::save_clip_captions,
+            commands::subtitles::delete_clip_captions,
+            commands::ranking::get_llm_status,
+            commands::ranking::set_llm_ranking_enabled,
+            commands::pipelines::list_pipelines,
+            commands::pipelines::start_pipeline,
+            commands::pipelines::cancel_pipeline,
+            commands::pipelines::get_automation_settings,
+            commands::pipelines::set_automation_settings,
         ]);
 
     let app = builder

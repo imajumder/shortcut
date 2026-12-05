@@ -187,6 +187,10 @@ export interface HighlightRecord {
   scoresJson: string;
   reason: string;
   rank: number | null;
+  refinedTitle: string | null;
+  refinedSummary: string | null;
+  refinedReason: string | null;
+  refinedConfidence: number | null;
   createdAt: string;
 }
 
@@ -243,6 +247,15 @@ export interface UpdateClipInput {
   segments: Array<{ startMs: number; endMs: number }>;
 }
 
+export interface SubtitleRecord {
+  id: string;
+  clipId: string;
+  format: string;
+  content: string;
+  styleJson: string;
+  createdAt: string;
+}
+
 export type ExportStatus = "running" | "completed" | "failed" | "cancelled";
 
 export interface ExportRecord {
@@ -257,6 +270,56 @@ export interface ExportRecord {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+}
+
+export interface ModelStatus {
+  id: string;
+  family: string;
+  name: string;
+  version: string;
+  license: string;
+  sourceUrl: string;
+  totalBytes: number;
+  installed: boolean;
+  installing: boolean;
+  progress: number;
+  stage: string | null;
+  error: string | null;
+}
+
+export interface LlmStatus {
+  available: boolean;
+  modelName: string;
+  modelPath: string | null;
+  rankingEnabled: boolean;
+  reason: string | null;
+}
+
+export type PipelineStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface PipelineRecord {
+  id: string;
+  projectId: string;
+  mediaId: string;
+  status: PipelineStatus;
+  stage: string;
+  autoExport: boolean;
+  draftClips: number;
+  aspectRatio: string;
+  cropMode: string;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  finishedAt: string | null;
+  stages: string[];
+}
+
+export interface AutomationSettings {
+  autoRunOnImport: boolean;
+  autoExport: boolean;
+  draftClips: number;
+  aspectRatio: string;
+  cropMode: string;
 }
 
 export interface ToastMessage {

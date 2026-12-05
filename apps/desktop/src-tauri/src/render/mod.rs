@@ -56,7 +56,12 @@ pub struct ExportManager {
     app: AppHandle,
     db: Database,
     running: Mutex<HashMap<String, Arc<RunningExport>>>,
+    /// Notified after an export reaches a terminal state (used by the pipeline).
+    terminal_hook: Mutex<Option<ExportTerminalHook>>,
 }
+
+/// Called with the persisted export record after it finishes.
+pub type ExportTerminalHook = Arc<dyn Fn(&ExportRecord) + Send + Sync>;
 
 impl ExportManager {
     pub fn new(app: AppHandle, db: Database) -> Arc<Self> {
@@ -64,7 +69,16 @@ impl ExportManager {
             app,
             db,
             running: Mutex::new(HashMap::new()),
+            terminal_hook: Mutex::new(None),
         })
+    }
+
+    /// Install the terminal listener. Called once during setup.
+    pub fn set_terminal_hook(&self, hook: ExportTerminalHook) {
+        *self
+            .terminal_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
     /// Mark exports interrupted by the previous session as failed.
@@ -142,11 +156,31 @@ impl ExportManager {
         self.emit(&record);
 
         let total_ms = clip.summary.total_duration_ms.max(1);
-        let args = build_args(&clip, &media, &source, &temp);
+
+        // Burn in captions if the clip has them. The SRT is written next to the
+        // output and FFmpeg runs with that directory as its working directory,
+        // so the filter never has to escape a Windows path.
+        let caption_file = match self.db.with_connection(|connection| {
+            crate::database::subtitles::get_by_clip(connection, clip_id)
+        })? {
+            Some(record) => {
+                let path = exports_dir.join(format!(".{id}.srt"));
+                crate::filesystem::atomic_write(&path, record.content.as_bytes())?;
+                Some(path)
+            }
+            None => None,
+        };
+        let caption_name = caption_file
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .and_then(|name| name.to_str());
+
+        let args = build_args(&clip, &media, &source, &temp, caption_name);
 
         let mut command = Command::new(&tools.ffmpeg);
         command
             .args(&args)
+            .current_dir(&exports_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -196,6 +230,7 @@ impl ExportManager {
         let manager = Arc::clone(self);
         let worker_id = id.clone();
         let worker_temp = temp.clone();
+        let worker_captions = caption_file.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("clipforge-export-{}", &id[..8]))
             .spawn(move || {
@@ -206,6 +241,7 @@ impl ExportManager {
                     stderr,
                     worker_temp,
                     output,
+                    worker_captions,
                     total_ms,
                 );
             });
@@ -225,6 +261,9 @@ impl ExportManager {
                 }
             }
             let _ = std::fs::remove_file(&temp);
+            if let Some(captions) = &caption_file {
+                let _ = std::fs::remove_file(captions);
+            }
             let message = format!("Could not start the export worker: {error}");
             self.fail_export(&id, &message);
             return Err(AppError::internal(message));
@@ -290,6 +329,7 @@ impl ExportManager {
         stderr: std::process::ChildStderr,
         temp: PathBuf,
         output: PathBuf,
+        caption_file: Option<PathBuf>,
         total_ms: i64,
     ) {
         let errors: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
@@ -414,21 +454,40 @@ impl ExportManager {
             });
         }
 
+        // The SRT is a temporary rendering input, never a user artifact.
+        if let Some(captions) = &caption_file {
+            let _ = std::fs::remove_file(captions);
+        }
+
         self.running
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(&export_id);
-        self.emit_by_id(&export_id);
+        let record = self.emit_by_id(&export_id);
+        let hook = self
+            .terminal_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let (Some(hook), Some(record)) = (hook, record) {
+            hook(&record);
+        }
     }
 
-    fn emit_by_id(&self, export_id: &str) {
+    fn emit_by_id(&self, export_id: &str) -> Option<ExportRecord> {
         match self
             .db
             .with_connection(|connection| export_store::get(connection, export_id))
         {
-            Ok(Some(record)) => self.emit(&record),
-            Ok(None) => {}
-            Err(error) => log::warn!("Could not read export {export_id}: {error}"),
+            Ok(Some(record)) => {
+                self.emit(&record);
+                Some(record)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                log::warn!("Could not read export {export_id}: {error}");
+                None
+            }
         }
     }
 
@@ -499,11 +558,13 @@ pub fn crop_filter(
 
 /// Full FFmpeg argument vector. Re-encoding is required because segments are
 /// trimmed and concatenated, and because the output is cropped and rescaled.
+/// `captions` is the file name of an SRT in the process working directory.
 pub fn build_args(
     clip: &ClipDetail,
     media: &MediaRecord,
     source: &Path,
     temp_output: &Path,
+    captions: Option<&str>,
 ) -> Vec<OsString> {
     let has_audio = media.audio_codec.is_some();
     let segments = &clip.segments;
@@ -546,6 +607,14 @@ pub fn build_args(
     };
 
     let (target_w, target_h) = target_size(&clip.summary.aspect_ratio);
+    let caption_filter = captions
+        .map(|name| {
+            format!(
+                ",subtitles={name}:force_style='{}'",
+                crate::captions::force_style()
+            )
+        })
+        .unwrap_or_default();
     let visual = match (media.width, media.height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => {
             let crop = crop_filter(
@@ -555,11 +624,13 @@ pub fn build_args(
                 target_h,
                 &clip.summary.crop_mode,
             );
-            format!("[{video_label}]{crop},scale={target_w}:{target_h},setsar=1[vout]")
+            format!(
+                "[{video_label}]{crop},scale={target_w}:{target_h},setsar=1{caption_filter}[vout]"
+            )
         }
         _ => format!(
             "[{video_label}]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,\
-             pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1[vout]"
+             pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2,setsar=1{caption_filter}[vout]"
         ),
     };
     filters.push(visual);
@@ -714,6 +785,7 @@ mod tests {
             &media(true),
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/out.part.mp4"),
+            None,
         );
         let text = args_text(&args);
 
@@ -736,6 +808,7 @@ mod tests {
             &media(false),
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/out.part.mp4"),
+            None,
         );
         let text = args_text(&args);
 
@@ -756,12 +829,106 @@ mod tests {
             &record,
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/o.mp4"),
+            None,
         );
         let text = args_text(&args);
 
         assert!(!text.contains("crop="));
         assert!(text.contains("force_original_aspect_ratio=decrease"));
         assert!(text.contains("pad=1080:1920"));
+    }
+
+    #[test]
+    fn captions_are_burned_in_after_scaling() {
+        let detail = clip("9:16", "center", &[(0, 2_000)]);
+        let args = build_args(
+            &detail,
+            &media(true),
+            Path::new("C:/Media/a.mp4"),
+            Path::new("C:/out.part.mp4"),
+            Some(".export.srt"),
+        );
+        let text = args_text(&args);
+
+        assert!(text.contains("subtitles=.export.srt:force_style='FontName=Segoe UI"));
+        // The filter must come after the scale, on the final video label.
+        let subtitles = text.find("subtitles=").expect("subtitles");
+        let scale = text.find("scale=1080:1920").expect("scale");
+        assert!(scale < subtitles);
+    }
+
+    #[test]
+    fn burns_real_captions_into_a_rendered_clip() {
+        let Ok(tools) = ToolPaths::discover() else {
+            eprintln!("skipping: FFmpeg is not installed");
+            return;
+        };
+        if !has_h264_encoder(&tools) {
+            eprintln!("skipping: this FFmpeg build has no h264_mf encoder");
+            return;
+        }
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let source = temp.path().join("source.mp4");
+        let generated = run_captured(
+            &tools.ffmpeg,
+            &[
+                "-hide_banner".into(),
+                "-loglevel".into(),
+                "error".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "testsrc2=s=320x240:r=25:d=2".into(),
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                "sine=frequency=440:duration=2".into(),
+                "-shortest".into(),
+                "-c:v".into(),
+                "mpeg4".into(),
+                "-c:a".into(),
+                "aac".into(),
+                "-y".into(),
+                source.as_os_str().to_os_string(),
+            ],
+            Duration::from_secs(120),
+        )
+        .expect("generate source");
+        assert!(generated.success, "{}", generated.stderr_text());
+
+        let srt = temp.path().join("captions.srt");
+        std::fs::write(&srt, "1\n00:00:00,000 --> 00:00:01,500\nHello captions\n\n").expect("srt");
+
+        let detail = clip("1:1", "center", &[(0, 1_500)]);
+        let mut record = media(true);
+        record.width = Some(320);
+        record.height = Some(240);
+        let output = temp.path().join("captioned.mp4");
+        let args = build_args(&detail, &record, &source, &output, Some("captions.srt"));
+
+        // FFmpeg resolves the SRT through its working directory, exactly as the
+        // export manager does in production.
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
+        let mut command = Command::new(&tools.ffmpeg);
+        command
+            .args(&args)
+            .current_dir(temp.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let rendered = command.output().expect("run ffmpeg");
+
+        assert!(
+            rendered.status.success(),
+            "caption render failed: {}",
+            String::from_utf8_lossy(&rendered.stderr)
+        );
+        assert!(output.is_file());
+        assert!(std::fs::metadata(&output).expect("metadata").len() > 1_000);
     }
 
     #[test]
@@ -810,7 +977,7 @@ mod tests {
         record.height = Some(240);
         let output = temp.path().join("render.mp4");
 
-        let args = build_args(&detail, &record, &source, &output);
+        let args = build_args(&detail, &record, &source, &output, None);
         let rendered =
             run_captured(&tools.ffmpeg, &args, Duration::from_secs(180)).expect("render");
         assert!(

@@ -45,13 +45,18 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../../../services/media-tools/ffmpeg/": "ffmpeg/",
+      "../../../services/ai-engine/dist/clipforge-engine/": "clipforge-engine/"
+    },
     "category": "Video",
     "shortDescription": "Local-first AI video clipping",
     "longDescription": "ClipForge AI analyzes long-form video locally, finds highlights, edits short-form clips and exports them without uploading your media.",
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "displayLanguageSelector": false
+        "displayLanguageSelector": false,
+        "compression": "lzma"
       }
     }
   }

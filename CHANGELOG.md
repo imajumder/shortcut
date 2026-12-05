@@ -24,6 +24,18 @@ versions follow Semantic Versioning.
   fields, aspect ratio/crop settings, and a clip editor UI.
 - Milestone 8 rendering: real FFmpeg export of multi-segment clips with
   aspect-ratio crop, live progress, cancellation and persisted export records.
+- Milestone 9 packaging: checksum-verified model manager, bundled engine and
+  FFmpeg resources, NSIS installer build script.
+- Auto captions: SRT cues generated from the transcript on the clip timeline,
+  editable and validated, burned into exports with libass.
+- Milestone 10 release assets: CI and tagged-release workflows, third-party
+  notices and a release checklist.
+- LLM-assisted highlight ranking: a local Qwen2.5-1.5B-Instruct GGUF re-ranks
+  the heuristic shortlist and writes clip titles/summaries, toggleable in
+  Settings, with the heuristic explanation preserved.
+- One-click auto pipeline: import-triggered or manual runs that chain analysis,
+  ranking, captioned clip creation and optional export, with configurable
+  automation settings and crash recovery.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -84,18 +96,30 @@ versions follow Semantic Versioning.
 - Real export through the app: a two-segment clip rendered to a 1080×1920
   H.264/AAC MP4 of exactly 12 s with increasing progress; a second export was
   cancelled mid-render and left no output file.
+- Model download/cancel/install/remove through the Settings UI, with SHA-256
+  verification before activation.
+- Auto captions: transcript-derived SRT cues, rejection of malformed SRT, a
+  captioned export, and the Auto caption button in the clip editor.
+- LLM ranking: automatic chaining after highlight detection, an AI title and
+  summary at 85% confidence with the heuristic reason kept, no extra ranking
+  when the toggle is off, and the Settings toggle plus AI badge in the UI.
+- Auto pipeline on a real import: a run started automatically and chained
+  transcription, scenes, highlights, LLM ranking, captioned clip creation and
+  export with the configured aspect ratio/crop, finishing with all stages done.
 
 ### Known limitations
 
 - Media import, playback, jobs, transcription, scene detection, highlight
-  scoring, clip editing and rendering are implemented (Milestones 2–8).
-  Subtitles and installer packaging are not (Milestones 9–10). The UI does not
-  pretend otherwise.
+  scoring, clip editing, rendering, captions, packaging and release automation
+  are implemented (Milestones 2–10). No public release has been published yet.
+- Captions come from the transcript; without one, auto caption is unavailable.
 - Export requires an FFmpeg build with `h264_mf`; machines without it get an
   explicit refusal.
 - There is one fixed export preset (H.264/AAC MP4, 8 Mbps, 1080p class).
-- Highlight scoring is deterministic heuristics over real signals, not a
-  semantic model; there is no embedding-based relevance yet.
+- Model downloads have no resume support.
+- Highlight scoring is deterministic heuristics over real signals, and the LLM
+  re-rank is advisory; there is no embedding-based relevance yet. LLM output is
+  only as good as a 1.5B model, and it runs on CPU (about 12 s for a shortlist).
 - Scene thumbnails are capped at 200 per run and are approximate midpoint frames.
 - Only the Whisper `tiny` model is wired and there is no in-app model download
   yet; without a locally installed model the Transcribe button is disabled with

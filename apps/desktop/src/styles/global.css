@@ -2182,6 +2182,20 @@ button:disabled {
   line-height: 1.5;
 }
 
+.caption-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.caption-textarea {
+  min-height: 120px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre;
+}
+
 /* Exports */
 
 .export-row {
@@ -2224,6 +2238,183 @@ button:disabled {
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Speech models */
+
+.models-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.model-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.model-row__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.model-row__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-row__title strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.model-row__title strong span {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.model-row__meta {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.model-row__actions {
+  flex: none;
+}
+
+/* Automation toggle */
+
+.toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 12px;
+  cursor: pointer;
+}
+
+.toggle-row__input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.toggle-row__input:disabled {
+  cursor: not-allowed;
+}
+
+.toggle-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.toggle-row__text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.toggle-row__text span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+/* AI-refined highlight text */
+
+.ai-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  background: rgba(139, 120, 255, 0.1);
+  color: var(--accent-soft);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  vertical-align: middle;
+}
+
+.highlight-card__summary {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.highlight-card__ai-label {
+  color: var(--accent-soft);
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.highlight-card__heuristic {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+/* Pipeline stages */
+
+.stage-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage-list__item {
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: capitalize;
+}
+
+.stage-list__item--done {
+  border-color: rgba(53, 183, 121, 0.3);
+  color: var(--success);
+}
+
+.stage-list__item--active {
+  border-color: var(--accent-border);
+  background: rgba(139, 120, 255, 0.08);
+  color: var(--accent-soft);
+}
+
+.stage-list__item--failed {
+  border-color: rgba(228, 91, 101, 0.3);
+  color: var(--error);
+}
+
+.automation-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
 }
 
 .media-stage__empty {

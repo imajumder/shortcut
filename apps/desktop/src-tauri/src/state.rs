@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use crate::database::Database;
 use crate::jobs::JobManager;
+use crate::models::ModelManager;
 use crate::paths::AppPaths;
+use crate::pipelines::PipelineManager;
 use crate::process::BackendManager;
 use crate::render::ExportManager;
 
@@ -13,4 +15,6 @@ pub struct AppState {
     pub backend: Arc<BackendManager>,
     pub jobs: Arc<JobManager>,
     pub exports: Arc<ExportManager>,
+    pub models: Arc<ModelManager>,
+    pub pipelines: Arc<PipelineManager>,
 }

@@ -114,6 +114,10 @@ Rules:
 | `database/scenes.rs` | Scene rows and per-run thumbnail reference swapping |
 | `database/highlights.rs` | Explainable highlight candidates with score JSON |
 | `database/clips.rs` | Non-destructive clips, segments and edit validation |
+| `database/subtitles.rs` | Per-clip caption rows |
+| `captions/` | Transcript-to-clip cue mapping, SRT format/validation |
+| `models/` | Pinned model manifest, verified downloads, install state |
+| `pipelines/` | Event-driven auto pipeline with persisted runs |
 | `render/` | FFmpeg clip rendering, progress parsing, cancellation |
 | `process/` | Python lifecycle, JSONL encoder/decoder, pending requests |
 | `filesystem/` | Atomic writes, filename sanitisation, project tree |

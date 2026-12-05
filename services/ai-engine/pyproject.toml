@@ -18,6 +18,8 @@ dependencies = [
     "scenedetect>=0.7,<0.8",
     "opencv-python-headless>=4.10",
     "numpy>=2",
+    # Local LLM runtime for highlight re-ranking and titles.
+    "llama-cpp-python>=0.3,<0.4",
 ]
 
 [project.optional-dependencies]

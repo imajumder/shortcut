@@ -12,7 +12,7 @@ use crate::database::jobs::{
     self as job_store, JobRecord, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_FAILED, STATUS_QUEUED,
     STATUS_RUNNING,
 };
-use crate::database::{highlights, transcripts, Database};
+use crate::database::{highlights, settings, transcripts, Database};
 use crate::error::{AppError, AppResult};
 use crate::media::audio;
 use crate::media::ToolPaths;
@@ -26,12 +26,14 @@ pub const MEDIA_FINGERPRINT: &str = "media_fingerprint";
 pub const TRANSCRIBE: &str = "transcribe";
 pub const DETECT_SCENES: &str = "detect_scenes";
 pub const DETECT_HIGHLIGHTS: &str = "detect_highlights";
+pub const RANK_HIGHLIGHTS: &str = "rank_highlights";
 
 const SUPPORTED_TYPES: &[&str] = &[
     MEDIA_FINGERPRINT,
     TRANSCRIBE,
     DETECT_SCENES,
     DETECT_HIGHLIGHTS,
+    RANK_HIGHLIGHTS,
 ];
 /// Defensive bounds for engine-provided data.
 const MAX_SCENES: usize = 10_000;
@@ -39,6 +41,11 @@ const MAX_HIGHLIGHTS: usize = 200;
 const MAX_EXPLANATION_CHARS: usize = 2_000;
 const MAX_TITLE_CHARS: usize = 300;
 const HIGHLIGHT_SIGNALS: &[&str] = &["speech", "audio", "lexical", "visual"];
+/// Only this many heuristic candidates are sent to the LLM, and it selects
+/// this many for the refined list.
+const LLM_SHORTLIST: usize = 10;
+const LLM_MAX_SELECTED: usize = 3;
+const LLM_MODEL_FILE: &str = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(20);
 const UPDATED_EVENT: &str = "job://updated";
@@ -49,6 +56,9 @@ const WHISPER_MODEL: &str = "tiny";
 fn is_terminal(status: &str) -> bool {
     matches!(status, STATUS_COMPLETED | STATUS_FAILED | STATUS_CANCELLED)
 }
+
+/// Called after a job reaches a terminal state, with the persisted record.
+pub type JobTerminalHook = Arc<dyn Fn(&JobRecord) + Send + Sync>;
 
 /// What the worker must do before the engine can start the job.
 enum JobPlan {
@@ -72,6 +82,10 @@ enum JobPlan {
         scenes: Value,
         duration_ms: Option<i64>,
     },
+    RankHighlights {
+        candidates: Value,
+        model: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +95,31 @@ pub struct TranscriptionStatus {
     pub model_name: String,
     pub model_path: Option<String>,
     pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmStatus {
+    pub available: bool,
+    pub model_name: String,
+    pub model_path: Option<String>,
+    pub ranking_enabled: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RankResult {
+    ranking: Vec<RankItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RankItem {
+    index: usize,
+    score: f64,
+    title: String,
+    summary: String,
+    reason: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -259,6 +298,8 @@ pub struct JobManager {
     paths: AppPaths,
     /// Jobs the user cancelled while their start request was still in flight.
     pending_cancel: Mutex<HashSet<String>>,
+    /// Notified after a job reaches a terminal state (used by the pipeline).
+    terminal_hook: Mutex<Option<JobTerminalHook>>,
 }
 
 impl JobManager {
@@ -274,7 +315,16 @@ impl JobManager {
             backend,
             paths,
             pending_cancel: Mutex::new(HashSet::new()),
+            terminal_hook: Mutex::new(None),
         })
+    }
+
+    /// Install the terminal listener. Called once during setup.
+    pub fn set_terminal_hook(&self, hook: JobTerminalHook) {
+        *self
+            .terminal_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
     /// Install the engine event listener without creating an Arc cycle.
@@ -284,8 +334,69 @@ impl JobManager {
             .set_event_hook(Arc::new(move |event, job_id, data| {
                 if let Some(manager) = weak.upgrade() {
                     manager.handle_engine_event(event, job_id, data);
+                    if event == "job.completed" {
+                        if let Some(job_id) = job_id {
+                            manager.chain_ranking(job_id);
+                        }
+                    }
                 }
             }));
+    }
+
+    /// After a successful highlight run, optionally start the LLM re-rank.
+    ///
+    /// The engine event arrives on the stdout reader thread, so the job is
+    /// started from a fresh thread: making a request there would deadlock
+    /// waiting for a reply only the blocked reader could deliver.
+    fn chain_ranking(self: &Arc<Self>, detection_job_id: &str) {
+        let manager = Arc::clone(self);
+        let detection_job_id = detection_job_id.to_string();
+        let spawned = std::thread::Builder::new()
+            .name("clipforge-rank-chain".to_string())
+            .spawn(move || {
+                let job = match manager
+                    .db
+                    .with_connection(|connection| job_store::get(connection, &detection_job_id))
+                {
+                    Ok(Some(job)) => job,
+                    _ => return,
+                };
+                if job.job_type != DETECT_HIGHLIGHTS || job.status != STATUS_COMPLETED {
+                    return;
+                }
+                let Some(media_id) = job.media_id.as_deref() else {
+                    return;
+                };
+                if !manager.llm_ranking_enabled() || !manager.llm_status().available {
+                    return;
+                }
+
+                // Never stack a second ranking on top of an active one.
+                let busy = manager
+                    .db
+                    .with_connection(|connection| {
+                        job_store::list_by_project(connection, &job.project_id)
+                    })
+                    .map(|jobs| {
+                        jobs.iter().any(|entry| {
+                            entry.job_type == RANK_HIGHLIGHTS
+                                && entry.media_id.as_deref() == Some(media_id)
+                                && matches!(entry.status.as_str(), STATUS_QUEUED | STATUS_RUNNING)
+                        })
+                    })
+                    .unwrap_or(false);
+                if busy {
+                    return;
+                }
+
+                if let Err(error) = manager.start_job(&job.project_id, media_id, RANK_HIGHLIGHTS) {
+                    log::warn!("Could not start LLM re-ranking: {error}");
+                }
+            });
+
+        if let Err(error) = spawned {
+            log::warn!("Could not start the ranking chain: {error}");
+        }
     }
 
     /// Mark jobs interrupted by the previous session as failed.
@@ -324,6 +435,60 @@ impl JobManager {
 
     fn whisper_model_dir(&self) -> PathBuf {
         self.paths.models_dir.join("whisper").join(WHISPER_MODEL)
+    }
+
+    fn llm_model_path(&self) -> PathBuf {
+        self.paths
+            .models_dir
+            .join("llm")
+            .join("qwen2.5-1.5b-instruct")
+            .join(LLM_MODEL_FILE)
+    }
+
+    pub fn llm_status(&self) -> LlmStatus {
+        let path = self.llm_model_path();
+        let enabled = self.llm_ranking_enabled();
+        if path.is_file() {
+            LlmStatus {
+                available: true,
+                model_name: "qwen2.5-1.5b-instruct".to_string(),
+                model_path: Some(path.to_string_lossy().into_owned()),
+                ranking_enabled: enabled,
+                reason: None,
+            }
+        } else {
+            LlmStatus {
+                available: false,
+                model_name: "qwen2.5-1.5b-instruct".to_string(),
+                model_path: None,
+                ranking_enabled: enabled,
+                reason: Some(
+                    "The ranking model is not installed. Install it in Settings to let the local LLM re-rank highlights."
+                        .to_string(),
+                ),
+            }
+        }
+    }
+
+    fn llm_ranking_enabled(&self) -> bool {
+        self.db
+            .with_connection(|connection| {
+                settings::get_bool(connection, settings::LLM_RANKING_ENABLED, true)
+            })
+            .unwrap_or(true)
+    }
+
+    pub fn set_llm_ranking_enabled(&self, enabled: bool) -> AppResult<LlmStatus> {
+        let now = now_rfc3339();
+        self.db.with_connection(|connection| {
+            settings::set(
+                connection,
+                settings::LLM_RANKING_ENABLED,
+                if enabled { "true" } else { "false" },
+                &now,
+            )
+        })?;
+        Ok(self.llm_status())
     }
 
     pub fn start_job(
@@ -419,6 +584,44 @@ impl JobManager {
                     transcript: transcript_json,
                     scenes: Value::Array(scenes_json),
                     duration_ms: media.duration_ms,
+                }
+            }
+            RANK_HIGHLIGHTS => {
+                let model = self.llm_model_path();
+                if !model.is_file() {
+                    return Err(AppError::not_found(
+                        self.llm_status()
+                            .reason
+                            .unwrap_or_else(|| "The ranking model is not installed.".to_string()),
+                    ));
+                }
+
+                let shortlist = self.db.with_connection(|connection| {
+                    highlights::list_top(connection, &media.id, LLM_SHORTLIST)
+                })?;
+                if shortlist.is_empty() {
+                    return Err(AppError::validation(
+                        "Run highlight detection before LLM ranking.",
+                    ));
+                }
+
+                let candidates: Vec<Value> = shortlist
+                    .iter()
+                    .map(|item| {
+                        json!({
+                            "startMs": item.start_ms,
+                            "endMs": item.end_ms,
+                            "excerpt": item.transcript_excerpt,
+                            "title": item.title,
+                            "summary": item.summary,
+                            "confidence": item.confidence,
+                        })
+                    })
+                    .collect();
+
+                JobPlan::RankHighlights {
+                    candidates: Value::Array(candidates),
+                    model,
                 }
             }
             _ => unreachable!("supported job types are matched above"),
@@ -595,6 +798,11 @@ impl JobManager {
                     "maxCandidates": 10,
                 })
             }
+            JobPlan::RankHighlights { candidates, model } => json!({
+                "candidates": candidates,
+                "modelPath": model,
+                "maxSelected": LLM_MAX_SELECTED,
+            }),
         };
 
         let started = self.backend.request(
@@ -746,7 +954,18 @@ impl JobManager {
                 }
             }
         }
-        self.emit_by_id(job_id);
+
+        let record = self.emit_by_id(job_id);
+        if is_terminal_event(event) {
+            let hook = self
+                .terminal_hook
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
+            if let (Some(hook), Some(record)) = (hook, record) {
+                hook(&record);
+            }
+        }
     }
 
     /// Persist structured results (transcripts, scenes) before marking the job
@@ -921,6 +1140,56 @@ impl JobManager {
                 highlights::replace_for_media(connection, &job.project_id, media_id, &rows, now)?;
             }
 
+            if job.job_type == RANK_HIGHLIGHTS {
+                let media_id = job
+                    .media_id
+                    .as_deref()
+                    .ok_or_else(|| AppError::internal("The ranking job has no media file."))?;
+                let result = data
+                    .get("result")
+                    .ok_or_else(|| AppError::internal("The engine returned no ranking result."))?;
+                let parsed: RankResult =
+                    serde_json::from_value(result.clone()).map_err(|error| {
+                        AppError::validation(format!(
+                            "The engine returned an invalid ranking: {error}"
+                        ))
+                    })?;
+
+                // Same deterministic ordering that built the shortlist.
+                let shortlist = highlights::list_top(connection, media_id, LLM_SHORTLIST)?;
+                let mut seen = std::collections::HashSet::new();
+                let mut refined = Vec::new();
+                for item in &parsed.ranking {
+                    if !seen.insert(item.index) {
+                        continue;
+                    }
+                    let Some(target) = shortlist.get(item.index) else {
+                        continue;
+                    };
+                    if !item.score.is_finite() || !(0.0..=100.0).contains(&item.score) {
+                        continue;
+                    }
+                    let title = bounded_text(&item.title, "AI title", 120)?;
+                    let summary = bounded_text(&item.summary, "AI summary", 400)?;
+                    let reason = bounded_text(&item.reason, "AI reason", 400)?;
+                    refined.push((
+                        target.id.clone(),
+                        title,
+                        summary,
+                        reason,
+                        item.score / 100.0,
+                    ));
+                }
+
+                if refined.is_empty() {
+                    return Err(AppError::validation(
+                        "The model returned no usable ranking entries.",
+                    ));
+                }
+
+                highlights::update_refined(connection, &refined)?;
+            }
+
             job_store::finish(
                 connection,
                 job_id,
@@ -1017,14 +1286,23 @@ impl JobManager {
         }
     }
 
-    fn emit_by_id(&self, job_id: &str) {
+    fn emit_by_id(&self, job_id: &str) -> Option<JobRecord> {
         match self
             .db
             .with_connection(|connection| job_store::get(connection, job_id))
         {
-            Ok(Some(record)) => self.emit_updated(&record),
-            Ok(None) => log::warn!("Job {job_id} disappeared before it could be emitted."),
-            Err(error) => log::warn!("Could not read job {job_id} for the UI: {error}"),
+            Ok(Some(record)) => {
+                self.emit_updated(&record);
+                Some(record)
+            }
+            Ok(None) => {
+                log::warn!("Job {job_id} disappeared before it could be emitted.");
+                None
+            }
+            Err(error) => {
+                log::warn!("Could not read job {job_id} for the UI: {error}");
+                None
+            }
         }
     }
 
@@ -1075,7 +1353,8 @@ mod tests {
                 MEDIA_FINGERPRINT,
                 TRANSCRIBE,
                 DETECT_SCENES,
-                DETECT_HIGHLIGHTS
+                DETECT_HIGHLIGHTS,
+                RANK_HIGHLIGHTS
             ]
         );
     }

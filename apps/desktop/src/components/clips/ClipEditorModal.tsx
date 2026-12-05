@@ -1,8 +1,11 @@
-import { useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Plus, Trash2, Wand2 } from "lucide-react";
+import { api, toApiError } from "../../services/api";
+import { useAppStore } from "../../stores/appStore";
 import type {
   ClipDetail,
   ClipOptions,
+  SubtitleRecord,
   UpdateClipInput,
 } from "../../types";
 import { formatDuration } from "../../utils/format";
@@ -54,6 +57,53 @@ export function ClipEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  const pushToast = useAppStore((state) => state.pushToast);
+  const [captions, setCaptions] = useState<SubtitleRecord | null>(null);
+  const [captionText, setCaptionText] = useState("");
+  const [captionBusy, setCaptionBusy] = useState(false);
+
+  // Load saved captions for this clip without setting state synchronously.
+  useEffect(() => {
+    let active = true;
+    api.getClipCaptions(clip.id).then(
+      (record) => {
+        if (!active || !record) return;
+        setCaptions(record);
+        setCaptionText(record.content);
+      },
+      () => {
+        // A missing caption row is normal; real errors surface on actions.
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [clip.id]);
+
+  const runCaptionAction = async (
+    action: () => Promise<SubtitleRecord | boolean>,
+  ) => {
+    setCaptionBusy(true);
+    try {
+      const result = await action();
+      if (typeof result === "boolean") {
+        setCaptions(null);
+        setCaptionText("");
+      } else {
+        setCaptions(result);
+        setCaptionText(result.content);
+      }
+    } catch (actionError) {
+      pushToast({
+        kind: "error",
+        title: "Caption action failed",
+        detail: toApiError(actionError).message,
+      });
+    } finally {
+      setCaptionBusy(false);
+    }
+  };
 
   const aspectRatios = options?.aspectRatios ?? DEFAULT_ASPECT_RATIOS;
   const cropModes = options?.cropModes ?? DEFAULT_CROP_MODES;
@@ -301,6 +351,70 @@ export function ClipEditorModal({
           <p className="segment-editor__hint">
             “Add from player” starts at the current playback position and runs
             for 10 seconds (or to the end of the file).
+          </p>
+        </div>
+
+        <div className="segment-editor">
+          <div className="segment-editor__head">
+            <span className="field__label">
+              Captions{captions ? " · saved" : ""}
+            </span>
+            <div className="caption-actions">
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Wand2 size={14} />}
+                loading={captionBusy}
+                onClick={() =>
+                  void runCaptionAction(() => api.generateClipCaptions(clip.id))
+                }
+              >
+                Auto caption
+              </Button>
+              {captions ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={captionBusy || !captionText.trim()}
+                    onClick={() =>
+                      void runCaptionAction(() =>
+                        api.saveClipCaptions(clip.id, captionText),
+                      )
+                    }
+                  >
+                    Save captions
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={<Trash2 size={13} />}
+                    disabled={captionBusy}
+                    onClick={() =>
+                      void runCaptionAction(() =>
+                        api.deleteClipCaptions(clip.id),
+                      )
+                    }
+                  >
+                    Remove
+                  </Button>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          <textarea
+            className="input input--textarea caption-textarea"
+            rows={6}
+            spellCheck={false}
+            placeholder="No captions yet. Auto caption builds SRT cues from this clip's transcript segments."
+            value={captionText}
+            onChange={(event) => setCaptionText(event.target.value)}
+          />
+          <p className="segment-editor__hint">
+            Auto caption needs a transcript. Cues are remapped onto this clip's
+            edited timeline and burned into exports. You can edit the SRT text
+            before saving; invalid timing is rejected.
           </p>
         </div>
 

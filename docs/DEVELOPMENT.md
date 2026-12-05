@@ -155,6 +155,53 @@ the UI is notified. Cancelling kills FFmpeg; the output is a `.part` file that
 is only renamed on success, so a failed export never leaves a playable-looking
 partial file.
 
+## Captions
+
+A clip's captions are SRT text stored in `subtitles` (one row per clip).
+"Auto caption" maps transcript segments onto the clip's edited timeline: each
+segment's overlap with a clip segment is clamped and shifted by the durations of
+the preceding clip segments. Saving validates the SRT timing first. Exports
+write the SRT next to the output and run FFmpeg with that folder as its working
+directory, so the libass `subtitles` filter gets a bare file name.
+
+## The automatic pipeline
+
+`pipelines/` drives one run per media file. A run is persisted in
+`pipeline_runs` (schema v5) and executes:
+
+1. `transcribe`
+2. `detect_scenes`
+3. `detect_highlights`
+4. `rank_highlights` (best effort, only when the LLM is installed and enabled)
+5. create the top N captioned draft clips
+6. export each clip (when auto-export is on)
+
+It reacts to terminal job/export events through hooks instead of polling, is
+cancellable, and marks interrupted runs failed on the next launch. Automation
+settings (`autoRunOnImport`, `autoExport`, `draftClips`, `aspectRatio`,
+`cropMode`) are stored in `application_settings`; the defaults are on, on, 3,
+9:16 and center. A new import starts a run automatically when enabled.
+
+## Models
+
+`models/mod.rs` holds the pinned model manifest. `install_model` downloads each
+file over HTTPS, hashes it while streaming, rejects a size or SHA-256 mismatch,
+and renames it into place only after verification. `installed.json` marks a
+complete install. Status is emitted as `model://updated`.
+
+## LLM-assisted ranking
+
+`rank_highlights` is chained automatically after a successful highlight run when
+the ranking toggle is on and the Qwen GGUF is installed. The heuristic scorer
+still shortlists candidates; the LLM only sees the top 10 and selects the top 3,
+writing a title, summary and reason for each. The heuristic title and reason are
+never overwritten (schema v4 adds `refined_*` columns). The toggle lives in
+Settings → Automation and is stored in `application_settings`.
+
+The model runs on CPU through llama.cpp and stays loaded between runs. Its JSON
+answer is validated in both Python and Rust; any failure leaves the heuristic
+results intact and marks the ranking job failed.
+
 ## Frozen engine sidecar
 
 `npm run build:engine` produces

@@ -12,16 +12,18 @@ import {
   MemoryStick,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Terminal,
   XCircle,
 } from "lucide-react";
 import { api, toApiError } from "../services/api";
 import { useAppStore } from "../stores/appStore";
-import type { BackendPing, MediaCapabilities } from "../types";
+import type { AutomationSettings, BackendPing, MediaCapabilities } from "../types";
 import { formatBytes } from "../utils/format";
 import { Button } from "../components/common/Button";
 import { Card } from "../components/common/Card";
 import { StatusDot } from "../components/common/StatusDot";
+import { ModelsPanel } from "../components/settings/ModelsPanel";
 
 function CopyPath({ value }: { value: string }) {
   const pushToast = useAppStore((state) => state.pushToast);
@@ -67,6 +69,50 @@ export function Settings() {
   const backendError = useAppStore((state) => state.backendError);
   const refreshBackend = useAppStore((state) => state.refreshBackend);
   const revealAppPath = useAppStore((state) => state.revealAppPath);
+
+  const llmStatus = useAppStore((state) => state.llmStatus);
+  const loadLlmStatus = useAppStore((state) => state.loadLlmStatus);
+  const setLlmRankingEnabled = useAppStore(
+    (state) => state.setLlmRankingEnabled,
+  );
+
+  const automationSettings = useAppStore((state) => state.automationSettings);
+  const loadAutomationSettings = useAppStore(
+    (state) => state.loadAutomationSettings,
+  );
+  const saveAutomationSettings = useAppStore(
+    (state) => state.saveAutomationSettings,
+  );
+  const clipOptions = useAppStore((state) => state.clipOptions);
+  const loadClipOptions = useAppStore((state) => state.loadClipOptions);
+
+  // A local draft only exists after the user edits something; otherwise the
+  // form always reflects the loaded settings.
+  const [automationDraft, setAutomationDraft] =
+    useState<AutomationSettings | null>(null);
+  const automationForm =
+    automationDraft ??
+    automationSettings ?? {
+      autoRunOnImport: true,
+      autoExport: true,
+      draftClips: 3,
+      aspectRatio: "9:16",
+      cropMode: "center",
+    };
+
+  const updateAutomation = (patch: Partial<AutomationSettings>) =>
+    setAutomationDraft({ ...automationForm, ...patch });
+
+  const saveAutomation = async () => {
+    const saved = await saveAutomationSettings(automationForm);
+    if (saved) setAutomationDraft(null);
+  };
+
+  useEffect(() => {
+    void loadLlmStatus();
+    void loadAutomationSettings();
+    void loadClipOptions();
+  }, [loadLlmStatus, loadAutomationSettings, loadClipOptions]);
 
   const [ping, setPing] = useState<BackendPing | null>(null);
   const [pinging, setPinging] = useState(false);
@@ -320,6 +366,156 @@ export function Settings() {
           ) : !mediaCapsError ? (
             <p className="panel__text">Checking FFmpeg and FFprobe…</p>
           ) : null}
+        </Card>
+
+        <ModelsPanel />
+
+        <Card className="panel settings-span-2">
+          <div className="panel__header">
+            <div className="panel__title">
+              <Sparkles size={18} />
+              <h2>Automation</h2>
+            </div>
+          </div>
+
+          <label className="toggle-row">
+            <input
+              type="checkbox"
+              className="toggle-row__input"
+              checked={llmStatus?.rankingEnabled ?? false}
+              disabled={!llmStatus?.available}
+              onChange={(event) =>
+                void setLlmRankingEnabled(event.target.checked)
+              }
+            />
+            <span className="toggle-row__text">
+              <strong>Let the local LLM re-rank highlights</strong>
+              <span>
+                The heuristic scorer shortlists the candidates, then a small
+                local model ranks the top ones and writes their titles and
+                summaries. It never runs when its model is not installed, and
+                the heuristic reason stays visible.
+              </span>
+            </span>
+          </label>
+
+          {llmStatus ? (
+            <p className="panel__text panel__text--fine">
+              Model: {llmStatus.modelName} ·{" "}
+              {llmStatus.available ? "installed" : "not installed"}
+              {llmStatus.available && !llmStatus.rankingEnabled
+                ? " · ranking is off"
+                : ""}
+            </p>
+          ) : null}
+
+          {llmStatus && !llmStatus.available ? (
+            <p className="notice notice--error notice--inline">
+              {llmStatus.reason}
+            </p>
+          ) : null}
+
+          <div className="automation-form">
+            <p className="field__label">Automatic processing</p>
+
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                className="toggle-row__input"
+                checked={automationForm.autoRunOnImport}
+                onChange={(event) =>
+                  updateAutomation({ autoRunOnImport: event.target.checked })
+                }
+              />
+              <span className="toggle-row__text">
+                <strong>Run automatically when a video is imported</strong>
+                <span>
+                  Turn off to start runs only from the Process button in a
+                  project.
+                </span>
+              </span>
+            </label>
+
+            <label className="toggle-row">
+              <input
+                type="checkbox"
+                className="toggle-row__input"
+                checked={automationForm.autoExport}
+                onChange={(event) =>
+                  updateAutomation({ autoExport: event.target.checked })
+                }
+              />
+              <span className="toggle-row__text">
+                <strong>Export the created clips automatically</strong>
+                <span>
+                  Turn off to stop after captioned draft clips and review them
+                  first.
+                </span>
+              </span>
+            </label>
+
+            <div className="field-row">
+              <label className="field">
+                <span className="field__label">Draft clips per video</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={automationForm.draftClips}
+                  onChange={(event) =>
+                    updateAutomation({ draftClips: Number(event.target.value) })
+                  }
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Aspect ratio</span>
+                <select
+                  className="input"
+                  value={automationForm.aspectRatio}
+                  onChange={(event) =>
+                    updateAutomation({ aspectRatio: event.target.value })
+                  }
+                >
+                  {(clipOptions?.aspectRatios ?? ["9:16", "4:5", "1:1", "16:9"]).map(
+                    (ratio) => (
+                      <option key={ratio} value={ratio}>
+                        {ratio}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">Crop</span>
+                <select
+                  className="input"
+                  value={automationForm.cropMode}
+                  onChange={(event) =>
+                    updateAutomation({ cropMode: event.target.value })
+                  }
+                >
+                  {(clipOptions?.cropModes ?? ["center", "top", "bottom", "left", "right"]).map(
+                    (mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </div>
+
+            <div>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void saveAutomation()}
+              >
+                Save automation settings
+              </Button>
+            </div>
+          </div>
         </Card>
 
         <Card className="panel">

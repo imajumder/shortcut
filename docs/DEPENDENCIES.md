@@ -31,6 +31,8 @@ must be included. We intentionally avoid linking GPL libraries into the app.
 | PyInstaller | 6.x | GPL-2.0 **with bootloader exception** | Bundling our MIT app is permitted; include license |
 | pydantic | 2.x | MIT | Python |
 | faster-whisper | 1.x | MIT | Python; model weights separate |
+| llama-cpp-python | 0.3.x | MIT | Python; runs the GGUF ranking model on CPU |
+| Qwen2.5-1.5B-Instruct GGUF | Q4_K_M | Apache-2.0 | Download-only model; license shown in the model manager |
 | CTranslate2 | 4.x | MIT | Python; ships native libs |
 | Silero VAD | 5.x | MIT | Model weights MIT as of audit date; verify release tag |
 | PySceneDetect | 0.6.x | BSD-3-Clause | Python |
@@ -91,6 +93,7 @@ them. The model manager (M9) displays and stores a license + checksum per model.
 | Model family | Source | License (verify per release) | Redistribution |
 | --- | --- | --- | --- |
 | Whisper (tiny/base/small/medium) | OpenAI / faster-whisper conversion | MIT (weights) | Download-only |
+| Qwen2.5-1.5B-Instruct (GGUF) | Qwen | Apache-2.0 | Download-only; used for highlight re-ranking and titles |
 | Silero VAD | snakers4/silero-vad | MIT | Download-only |
 | all-MiniLM-L6-v2 | sentence-transformers | Apache-2.0 | Download-only |
 | Optional future models | — | Must be audited | Only with explicit permission |

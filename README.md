@@ -7,13 +7,12 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** Milestones 1–8 (desktop shell, project system, Python
-> IPC foundation, local media import/playback, the background job engine, local
-> speech transcription, scene detection, explainable highlight scoring,
-> non-destructive clip editing and real MP4 rendering) are implemented and
-> verified on Windows 11. Subtitles and installer packaging are the next
-> milestones. The app never displays mock results; unfinished features are not
-> exposed as buttons.
+> **Status: early alpha.** All ten milestones are implemented and verified on
+> Windows 11: the desktop shell and project system, local media handling, the
+> job engine, transcription, scene detection, explainable highlight scoring,
+> non-destructive editing, captions, MP4 rendering, LLM-assisted ranking, the
+> one-click auto pipeline, packaging and release automation. The app never
+> displays mock results; unfinished features are not exposed as buttons.
 
 ## Why ClipForge
 
@@ -53,6 +52,7 @@ npm run setup         # deps, Python venv and the pinned LGPL FFmpeg build
 npm run dev           # launches Vite + Tauri
 npm run check         # typecheck, lint, Rust tests, Python tests
 npm run build:engine  # freezes the Python engine sidecar with PyInstaller
+npm run build:release # full NSIS installer (engine + FFmpeg bundled)
 ```
 
 `npm run setup` downloads FFmpeg from a pinned URL and verifies its SHA-256 and
@@ -87,7 +87,7 @@ licenses; the release plan and audit are in [`docs/DEPENDENCIES.md`](docs/DEPEND
 
 ## Roadmap
 
-Milestone tracking lives in [`PROJECT_STATUS.md`](PROJECT_STATUS.md). The
-intended 0.1.0 scope is: create a project, import a video, transcribe and
-analyze it locally, review highlights, trim a clip, add subtitles and export a
-finished vertical video.
+Milestone tracking lives in [`PROJECT_STATUS.md`](PROJECT_STATUS.md). Release
+steps are in [`docs/RELEASE.md`](docs/RELEASE.md). The intended 0.1.0 scope is:
+create a project, import a video, transcribe and analyze it locally, review
+highlights, trim a clip, add captions and export a finished vertical video.

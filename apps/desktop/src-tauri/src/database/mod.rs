@@ -3,9 +3,12 @@ pub mod exports;
 pub mod highlights;
 pub mod jobs;
 pub mod media;
+pub mod pipelines;
 pub mod projects;
 pub mod scenes;
 pub mod schema;
+pub mod settings;
+pub mod subtitles;
 pub mod transcripts;
 
 use std::path::Path;

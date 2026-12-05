@@ -23,6 +23,10 @@ pub struct HighlightRecord {
     pub scores_json: String,
     pub reason: String,
     pub rank: Option<i64>,
+    pub refined_title: Option<String>,
+    pub refined_summary: Option<String>,
+    pub refined_reason: Option<String>,
+    pub refined_confidence: Option<f64>,
     pub created_at: String,
 }
 
@@ -42,7 +46,9 @@ pub struct NewHighlight<'a> {
 const SELECT: &str = r#"
 SELECT
     id, project_id, media_id, start_ms, end_ms, title, summary, category,
-    transcript_excerpt, confidence, scores_json, reason, rank, created_at
+    transcript_excerpt, confidence, scores_json, reason, rank,
+    refined_title, refined_summary, refined_reason, refined_confidence,
+    created_at
 FROM highlight_candidates
 "#;
 
@@ -61,6 +67,10 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<HighlightRecord> {
         scores_json: row.get("scores_json")?,
         reason: row.get("reason")?,
         rank: row.get("rank")?,
+        refined_title: row.get("refined_title")?,
+        refined_summary: row.get("refined_summary")?,
+        refined_reason: row.get("refined_reason")?,
+        refined_confidence: row.get("refined_confidence")?,
         created_at: row.get("created_at")?,
     })
 }
@@ -73,6 +83,44 @@ pub fn list_by_media(connection: &Connection, media_id: &str) -> AppResult<Vec<H
         .query_map([media_id], map_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// The deterministic shortlist sent to the LLM. The same ordering is used when
+/// applying its answer, so indices map back safely.
+pub fn list_top(
+    connection: &Connection,
+    media_id: &str,
+    limit: usize,
+) -> AppResult<Vec<HighlightRecord>> {
+    let mut statement = connection.prepare(&format!(
+        "{SELECT} WHERE media_id = ?1
+         ORDER BY rank ASC, confidence DESC, id ASC LIMIT ?2"
+    ))?;
+    let rows = statement
+        .query_map(params![media_id, limit as i64], map_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// Store the LLM's refined title/summary/reason. Heuristic columns are kept.
+pub fn update_refined(
+    connection: &Connection,
+    refined: &[(String, String, String, String, f64)],
+) -> AppResult<usize> {
+    let transaction = connection.unchecked_transaction()?;
+    {
+        let mut statement = transaction.prepare(
+            "UPDATE highlight_candidates
+             SET refined_title = ?1, refined_summary = ?2, refined_reason = ?3,
+                 refined_confidence = ?4
+             WHERE id = ?5",
+        )?;
+        for (id, title, summary, reason, confidence) in refined {
+            statement.execute(params![title, summary, reason, confidence, id])?;
+        }
+    }
+    transaction.commit()?;
+    Ok(refined.len())
 }
 
 /// Replace all candidates for a media file in one transaction.
@@ -182,5 +230,47 @@ mod tests {
         assert_eq!(stored[0].rank, Some(1));
         assert_eq!(stored[1].title, "Second");
         assert!(stored[0].scores_json.contains("components"));
+    }
+
+    #[test]
+    fn refined_ranking_is_stored_without_touching_heuristics() {
+        let connection = connection();
+        replace_for_media(
+            &connection,
+            "p1",
+            "m1",
+            &[highlight("Heuristic A", 1), highlight("Heuristic B", 2)],
+            "2026-01-02",
+        )
+        .expect("seed");
+
+        let top = list_top(&connection, "m1", 10).expect("top");
+        assert_eq!(
+            top.iter()
+                .map(|item| item.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Heuristic A", "Heuristic B"]
+        );
+
+        update_refined(
+            &connection,
+            &[(
+                top[0].id.clone(),
+                "AI title".to_string(),
+                "AI summary".to_string(),
+                "AI reason".to_string(),
+                0.9,
+            )],
+        )
+        .expect("refined");
+
+        let stored = list_by_media(&connection, "m1").expect("list");
+        assert_eq!(
+            stored[0].title, "Heuristic A",
+            "heuristic title is preserved"
+        );
+        assert_eq!(stored[0].refined_title.as_deref(), Some("AI title"));
+        assert_eq!(stored[0].refined_confidence, Some(0.9));
+        assert_eq!(stored[1].refined_title, None);
     }
 }

@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -41,6 +41,22 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 3)?;
         transaction.commit()?;
         version = 3;
+    }
+
+    if version < 4 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V4)?;
+        transaction.pragma_update(None, "user_version", 4)?;
+        transaction.commit()?;
+        version = 4;
+    }
+
+    if version < 5 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V5)?;
+        transaction.pragma_update(None, "user_version", 5)?;
+        transaction.commit()?;
+        version = 5;
     }
 
     Ok(version)
@@ -236,6 +252,40 @@ const SCHEMA_V3: &str = r#"
 ALTER TABLE analysis_jobs ADD COLUMN result_json TEXT;
 "#;
 
+/// v4 keeps the LLM's refined ranking beside the heuristic explanation. The
+/// heuristic columns are never overwritten, so both can be shown.
+const SCHEMA_V4: &str = r#"
+ALTER TABLE highlight_candidates ADD COLUMN refined_title TEXT;
+ALTER TABLE highlight_candidates ADD COLUMN refined_summary TEXT;
+ALTER TABLE highlight_candidates ADD COLUMN refined_reason TEXT;
+ALTER TABLE highlight_candidates ADD COLUMN refined_confidence REAL;
+"#;
+
+/// v5 records automated processing runs so they survive restarts and can be
+/// shown, cancelled and recovered.
+const SCHEMA_V5: &str = r#"
+CREATE TABLE pipeline_runs (
+    id            TEXT PRIMARY KEY,
+    project_id    TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    media_id      TEXT NOT NULL REFERENCES media_files(id) ON DELETE CASCADE,
+    status        TEXT NOT NULL,
+    stage         TEXT NOT NULL,
+    auto_export   INTEGER NOT NULL DEFAULT 1,
+    draft_clips   INTEGER NOT NULL DEFAULT 3,
+    aspect_ratio  TEXT NOT NULL DEFAULT '9:16',
+    crop_mode     TEXT NOT NULL DEFAULT 'center',
+    error_message TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    finished_at   TEXT,
+    stages_json   TEXT NOT NULL DEFAULT '[]',
+    CHECK (status IN ('running','completed','failed','cancelled'))
+);
+
+CREATE INDEX idx_pipelines_project ON pipeline_runs(project_id, status);
+CREATE INDEX idx_pipelines_media ON pipeline_runs(media_id, status);
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +382,14 @@ mod tests {
             .expect("project");
         connection
             .execute(
+                "INSERT INTO media_files
+                    (id, project_id, path, file_name, size_bytes, created_at, updated_at)
+                 VALUES ('m1', 'p1', 'C:/Jobs/a.mp4', 'a.mp4', 10, '2026-01-01', '2026-01-01')",
+                [],
+            )
+            .expect("media");
+        connection
+            .execute(
                 "INSERT INTO analysis_jobs
                     (id, project_id, job_type, status, created_at, updated_at)
                  VALUES ('j1', 'p1', 'media_fingerprint', 'completed', '2026-01-01', '2026-01-01')",
@@ -339,7 +397,7 @@ mod tests {
             )
             .expect("job");
 
-        assert_eq!(migrate(&mut connection).expect("upgrade"), 3);
+        assert_eq!(migrate(&mut connection).expect("upgrade"), SCHEMA_VERSION);
         connection
             .execute(
                 "UPDATE analysis_jobs SET result_json = '{\"sha256\":\"abc\"}' WHERE id = 'j1'",
@@ -354,6 +412,26 @@ mod tests {
             )
             .expect("read result");
         assert_eq!(stored, "{\"sha256\":\"abc\"}");
+
+        // The v3 database is then upgraded to the current version in place.
+        assert_eq!(
+            migrate(&mut connection).expect("upgrade again"),
+            SCHEMA_VERSION
+        );
+        connection
+            .execute(
+                "INSERT INTO highlight_candidates
+                    (id, project_id, media_id, start_ms, end_ms, title, category, created_at)
+                 VALUES ('h1', 'p1', 'm1', 0, 1000, 'Old', 'explanation', '2026-01-01')",
+                [],
+            )
+            .expect("old highlight");
+        connection
+            .execute(
+                "UPDATE highlight_candidates SET refined_title = 'New' WHERE id = 'h1'",
+                [],
+            )
+            .expect("refined column exists");
     }
 
     #[test]

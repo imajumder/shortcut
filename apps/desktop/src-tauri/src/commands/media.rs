@@ -192,6 +192,16 @@ pub async fn import_media(
 
     let item = to_item(&project_directory, &record);
     authorize_assets(&app, std::slice::from_ref(&item));
+
+    // One-click flow: a new import can start the automatic pipeline. A failure
+    // here must not lose the successful import, so it is only logged; the UI
+    // can also start a run manually.
+    if state.pipelines.should_auto_run() {
+        if let Err(error) = state.pipelines.start(&record.project_id, &record.id) {
+            log::warn!("Could not start the automatic pipeline for the import: {error}");
+        }
+    }
+
     Ok(item)
 }
 

@@ -12,6 +12,7 @@ import {
   Fingerprint,
   FolderOpen,
   Music,
+  Play,
   RefreshCw,
   Scissors,
   Sparkles,
@@ -27,6 +28,7 @@ import type {
   HighlightRecord,
   JobRecord,
   MediaFile,
+  PipelineRecord,
   TranscriptRecord,
 } from "../types";
 import {
@@ -160,6 +162,32 @@ function isActiveJob(job: JobRecord): boolean {
   return job.status === "queued" || job.status === "running";
 }
 
+const PIPELINE_STAGES = [
+  "transcribe",
+  "scenes",
+  "highlights",
+  "ranking",
+  "creating clips",
+  "exporting",
+  "done",
+];
+
+function stageState(
+  stage: string,
+  record: PipelineRecord,
+): "done" | "active" | "pending" | "failed" {
+  if (stage === record.stage) {
+    if (record.status === "completed") return "done";
+    if (record.status === "failed") return "failed";
+    if (record.status === "cancelled") return "pending";
+    return "active";
+  }
+  // A stage is only done if the run actually entered it; the LLM stage can be
+  // skipped, so index arithmetic alone would lie.
+  if ((record.stages ?? []).includes(stage)) return "done";
+  return "pending";
+}
+
 function JobStatusView({ job, label }: { job: JobRecord; label: string }) {
   const percent = Math.round(job.progress * 100);
   return (
@@ -204,14 +232,24 @@ function HighlightCard({
   onCreateClip: (highlight: HighlightRecord) => void;
 }) {
   const breakdown = parseScores(highlight.scoresJson);
-  const percent = Math.round(highlight.confidence * 100);
+  const percent = Math.round(
+    (highlight.refinedConfidence ?? highlight.confidence) * 100,
+  );
+  const displayTitle = highlight.refinedTitle ?? highlight.title;
 
   return (
     <article className="highlight-card">
       <header className="highlight-card__head">
         <span className="highlight-card__rank">#{highlight.rank ?? "–"}</span>
         <div className="highlight-card__title">
-          <h3 title={highlight.title}>{highlight.title}</h3>
+          <h3 title={displayTitle}>
+            {displayTitle}
+            {highlight.refinedTitle ? (
+              <span className="ai-badge" title="Title and summary written by the local LLM">
+                AI
+              </span>
+            ) : null}
+          </h3>
           <p>
             {formatDuration(highlight.startMs)} –{" "}
             {formatDuration(highlight.endMs)} · {highlight.category}
@@ -219,12 +257,16 @@ function HighlightCard({
         </div>
         <span
           className="highlight-card__score"
-          title="Weighted confidence from the signals below"
+          title="Confidence from the signals below"
         >
           {percent}
           <small>%</small>
         </span>
       </header>
+
+      {highlight.refinedSummary ? (
+        <p className="highlight-card__summary">{highlight.refinedSummary}</p>
+      ) : null}
 
       {breakdown ? (
         <div className="signal-bars">
@@ -261,7 +303,17 @@ function HighlightCard({
         </p>
       ) : null}
 
-      <p className="highlight-card__reason">{highlight.reason}</p>
+      <p className="highlight-card__reason">
+        {highlight.refinedReason ? (
+          <>
+            <span className="highlight-card__ai-label">AI take</span>{" "}
+            {highlight.refinedReason}
+          </>
+        ) : null}
+        <span className="highlight-card__heuristic">
+          Shortlisted: {highlight.reason}
+        </span>
+      </p>
 
       <footer className="highlight-card__foot">
         <span className="highlight-card__excerpt" title={highlight.transcriptExcerpt}>
@@ -469,6 +521,11 @@ export function ProjectDetail() {
   );
   const updateClip = useAppStore((state) => state.updateClip);
   const deleteClip = useAppStore((state) => state.deleteClip);
+  const pipelines = useAppStore((state) => state.pipelines);
+  const pipelinesError = useAppStore((state) => state.pipelinesError);
+  const startPipeline = useAppStore((state) => state.startPipeline);
+  const cancelPipeline = useAppStore((state) => state.cancelPipeline);
+  const applyPipelineUpdate = useAppStore((state) => state.applyPipelineUpdate);
   const exports = useAppStore((state) => state.exports);
   const exportsState = useAppStore((state) => state.exportsState);
   const exportsError = useAppStore((state) => state.exportsError);
@@ -493,6 +550,8 @@ export function ProjectDetail() {
   useEffect(() => {
     let unlistenJobs: (() => void) | undefined;
     let unlistenExports: (() => void) | undefined;
+    let unlistenPipelines: (() => void) | undefined;
+    let unlistenModels: (() => void) | undefined;
     let disposed = false;
     void listen<JobRecord>("job://updated", (event) => {
       applyJobUpdate(event.payload);
@@ -506,12 +565,27 @@ export function ProjectDetail() {
       if (disposed) stop();
       else unlistenExports = stop;
     });
+    void listen<PipelineRecord>("pipeline://updated", (event) => {
+      applyPipelineUpdate(event.payload);
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlistenPipelines = stop;
+    });
+    // A model finishing installation enables transcription without a restart.
+    void listen("model://updated", () => {
+      void loadTranscriptionStatus();
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlistenModels = stop;
+    });
     return () => {
       disposed = true;
       unlistenJobs?.();
       unlistenExports?.();
+      unlistenPipelines?.();
+      unlistenModels?.();
     };
-  }, [applyJobUpdate, applyExportUpdate]);
+  }, [applyJobUpdate, applyExportUpdate, applyPipelineUpdate, loadTranscriptionStatus]);
 
   const project = projects.find((item) => item.id === activeProjectId) ?? null;
   const selected =
@@ -536,6 +610,13 @@ export function ProjectDetail() {
     sceneJob && isActiveJob(sceneJob) ? sceneJob : null;
   const activeHighlightJob =
     highlightJob && isActiveJob(highlightJob) ? highlightJob : null;
+
+  const latestPipeline =
+    pipelines.find(
+      (entry) => selected && entry.mediaId === selected.id,
+    ) ?? null;
+  const activePipeline =
+    latestPipeline && latestPipeline.status === "running" ? latestPipeline : null;
   const fingerprint =
     fingerprintJob?.status === "completed"
       ? parseFingerprint(fingerprintJob.resultJson)
@@ -1286,6 +1367,78 @@ export function ProjectDetail() {
                         );
                       })}
                     </div>
+                  )}
+                </div>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Automatic processing</span>
+                      <p>
+                        Runs transcription, scene detection, highlights, LLM
+                        ranking and creates captioned clips in one go. Imports
+                        can start it automatically (Settings → Automation).
+                      </p>
+                    </div>
+                    {activePipeline ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<Square size={13} />}
+                        onClick={() => void cancelPipeline(activePipeline.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Play size={14} />}
+                        onClick={() => void startPipeline(selected.id)}
+                      >
+                        Process
+                      </Button>
+                    )}
+                  </div>
+
+                  {pipelinesError ? (
+                    <p className="job-status__error">{pipelinesError}</p>
+                  ) : null}
+
+                  {latestPipeline ? (
+                    <div className="job-status">
+                      <div className="job-status__row">
+                        <span
+                          className={`job-badge job-badge--${latestPipeline.status}`}
+                        >
+                          {latestPipeline.status}
+                        </span>
+                        <span className="job-status__stage">
+                          {latestPipeline.stage} · {formatDate(latestPipeline.updatedAt)}
+                        </span>
+                      </div>
+
+                      {latestPipeline.errorMessage ? (
+                        <p className="job-status__error">
+                          {latestPipeline.errorMessage}
+                        </p>
+                      ) : null}
+
+                      <ol className="stage-list">
+                        {PIPELINE_STAGES.map((stage) => (
+                          <li
+                            key={stage}
+                            className={`stage-list__item stage-list__item--${stageState(stage, latestPipeline)}`}
+                          >
+                            {stage}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ) : (
+                    <p className="job-panel__hint">
+                      No automatic run yet for this file.
+                    </p>
                   )}
                 </div>
 

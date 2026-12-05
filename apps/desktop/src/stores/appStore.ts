@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api, toApiError } from "../services/api";
 import type {
   AppInfo,
+  AutomationSettings,
   BackendStatus,
   ClipDetail,
   ClipOptions,
@@ -10,7 +11,9 @@ import type {
   ExportRecord,
   HighlightRecord,
   JobRecord,
+  LlmStatus,
   MediaFile,
+  PipelineRecord,
   Project,
   SceneItem,
   SystemCapabilities,
@@ -69,6 +72,13 @@ interface AppStore {
   clipsError: string | null;
   clipOptions: ClipOptions | null;
 
+  llmStatus: LlmStatus | null;
+
+  pipelines: PipelineRecord[];
+  pipelinesState: LoadState;
+  pipelinesError: string | null;
+  automationSettings: AutomationSettings | null;
+
   exports: ExportRecord[];
   exportsState: LoadState;
   exportsError: string | null;
@@ -103,6 +113,14 @@ interface AppStore {
   loadHighlights: (mediaId: string) => Promise<void>;
   loadClipOptions: () => Promise<void>;
   loadClips: (projectId?: string) => Promise<void>;
+  loadLlmStatus: () => Promise<void>;
+  setLlmRankingEnabled: (enabled: boolean) => Promise<void>;
+  loadPipelines: (projectId?: string) => Promise<void>;
+  startPipeline: (mediaId: string) => Promise<void>;
+  cancelPipeline: (pipelineId: string) => Promise<void>;
+  applyPipelineUpdate: (record: PipelineRecord) => void;
+  loadAutomationSettings: () => Promise<void>;
+  saveAutomationSettings: (input: AutomationSettings) => Promise<boolean>;
   createClipFromHighlight: (highlight: HighlightRecord) => Promise<ClipDetail | null>;
   updateClip: (clipId: string, input: UpdateClipInput) => Promise<ClipDetail | null>;
   deleteClip: (clipId: string) => Promise<boolean>;
@@ -169,6 +187,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
   clipsState: "idle",
   clipsError: null,
   clipOptions: null,
+
+  llmStatus: null,
+
+  pipelines: [],
+  pipelinesState: "idle",
+  pipelinesError: null,
+  automationSettings: null,
 
   exports: [],
   exportsState: "idle",
@@ -280,6 +305,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       clips: [],
       clipsState: "idle",
       clipsError: null,
+      pipelines: [],
+      pipelinesState: "idle",
+      pipelinesError: null,
       exports: [],
       exportsState: "idle",
       exportsError: null,
@@ -290,6 +318,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       get().loadClips(projectId),
       get().loadClipOptions(),
       get().loadExports(projectId),
+      get().loadPipelines(projectId),
     ]);
   },
 
@@ -314,6 +343,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       clips: [],
       clipsState: "idle",
       clipsError: null,
+      pipelines: [],
+      pipelinesState: "idle",
+      pipelinesError: null,
       exports: [],
       exportsState: "idle",
       exportsError: null,
@@ -459,6 +491,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (job.status === "completed" && job.jobType === "detect_highlights" && job.mediaId) {
       void get().loadHighlights(job.mediaId);
     }
+    if (job.status === "completed" && job.jobType === "rank_highlights" && job.mediaId) {
+      void get().loadHighlights(job.mediaId);
+    }
   },
 
   loadTranscriptionStatus: async () => {
@@ -523,6 +558,113 @@ export const useAppStore = create<AppStore>((set, get) => ({
       get().pushToast({
         kind: "error",
         title: "Could not load clip options",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  loadPipelines: async (projectId) => {
+    const id = projectId ?? get().activeProjectId;
+    if (!id) return;
+    set({ pipelinesState: "loading", pipelinesError: null });
+    try {
+      const pipelines = await api.listPipelines(id);
+      if (get().activeProjectId !== id) return;
+      set({ pipelines, pipelinesState: "ready" });
+    } catch (error) {
+      if (get().activeProjectId !== id) return;
+      set({ pipelinesState: "error", pipelinesError: toApiError(error).message });
+    }
+  },
+
+  startPipeline: async (mediaId) => {
+    const projectId = get().activeProjectId;
+    if (!projectId) return;
+    try {
+      const record = await api.startPipeline(projectId, mediaId);
+      get().applyPipelineUpdate(record);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not start automatic processing",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  cancelPipeline: async (pipelineId) => {
+    try {
+      const record = await api.cancelPipeline(pipelineId);
+      get().applyPipelineUpdate(record);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not cancel the run",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  applyPipelineUpdate: (record) => {
+    set((state) => ({
+      pipelines: [record, ...state.pipelines.filter((item) => item.id !== record.id)],
+      pipelinesState: "ready",
+      pipelinesError: null,
+    }));
+    // A finished run may have produced clips, captions and exports.
+    if (record.status !== "running") {
+      void get().loadClips();
+      void get().loadExports();
+      void get().loadJobs();
+    }
+  },
+
+  loadAutomationSettings: async () => {
+    try {
+      const automationSettings = await api.getAutomationSettings();
+      set({ automationSettings });
+    } catch {
+      set({ automationSettings: null });
+    }
+  },
+
+  saveAutomationSettings: async (input) => {
+    try {
+      const automationSettings = await api.setAutomationSettings(input);
+      set({ automationSettings });
+      get().pushToast({
+        kind: "success",
+        title: "Automation settings saved",
+        detail: "New imports use these settings.",
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not save automation settings",
+        detail: toApiError(error).message,
+      });
+      return false;
+    }
+  },
+
+  loadLlmStatus: async () => {
+    try {
+      const llmStatus = await api.getLlmStatus();
+      set({ llmStatus });
+    } catch {
+      set({ llmStatus: null });
+    }
+  },
+
+  setLlmRankingEnabled: async (enabled) => {
+    try {
+      const llmStatus = await api.setLlmRankingEnabled(enabled);
+      set({ llmStatus });
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not change the ranking setting",
         detail: toApiError(error).message,
       });
     }

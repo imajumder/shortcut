@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
+  AutomationSettings,
   BackendPing,
   BackendStatus,
   ClipDetail,
@@ -11,10 +12,14 @@ import type {
   ExportRecord,
   HighlightRecord,
   JobRecord,
+  LlmStatus,
   MediaCapabilities,
   MediaFile,
+  ModelStatus,
+  PipelineRecord,
   Project,
   SceneItem,
+  SubtitleRecord,
   SystemCapabilities,
   TranscriptRecord,
   TranscriptionStatus,
@@ -105,6 +110,49 @@ export const api = {
 
   revealExport: (exportId: string) =>
     invoke<void>("reveal_export", { exportId }),
+
+  listModels: () => invoke<ModelStatus[]>("list_models"),
+
+  installModel: (modelId: string) =>
+    invoke<ModelStatus>("install_model", { modelId }),
+
+  cancelModelInstall: (modelId: string) =>
+    invoke<ModelStatus>("cancel_model_install", { modelId }),
+
+  removeModel: (modelId: string) =>
+    invoke<ModelStatus>("remove_model", { modelId }),
+
+  getClipCaptions: (clipId: string) =>
+    invoke<SubtitleRecord | null>("get_clip_captions", { clipId }),
+
+  generateClipCaptions: (clipId: string) =>
+    invoke<SubtitleRecord>("generate_clip_captions", { clipId }),
+
+  saveClipCaptions: (clipId: string, content: string) =>
+    invoke<SubtitleRecord>("save_clip_captions", { clipId, content }),
+
+  deleteClipCaptions: (clipId: string) =>
+    invoke<boolean>("delete_clip_captions", { clipId }),
+
+  getLlmStatus: () => invoke<LlmStatus>("get_llm_status"),
+
+  setLlmRankingEnabled: (enabled: boolean) =>
+    invoke<LlmStatus>("set_llm_ranking_enabled", { enabled }),
+
+  listPipelines: (projectId: string) =>
+    invoke<PipelineRecord[]>("list_pipelines", { projectId }),
+
+  startPipeline: (projectId: string, mediaId: string) =>
+    invoke<PipelineRecord>("start_pipeline", { projectId, mediaId }),
+
+  cancelPipeline: (pipelineId: string) =>
+    invoke<PipelineRecord>("cancel_pipeline", { pipelineId }),
+
+  getAutomationSettings: () =>
+    invoke<AutomationSettings>("get_automation_settings"),
+
+  setAutomationSettings: (input: AutomationSettings) =>
+    invoke<AutomationSettings>("set_automation_settings", { input }),
 };
 
 export class ApiError extends Error {

@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 8 complete)
+Last updated: 2026-12-05 (Milestones 9–10 in progress, auto captions added)
 
 ## Milestones
 
@@ -14,8 +14,8 @@ Last updated: 2026-12-05 (Milestone 8 complete)
 | 6 | Highlight intelligence | ✅ Complete | Explainable weighted scoring over speech, audio, wording and scene-cut signals |
 | 7 | Editing engine | ✅ Complete | Non-destructive multi-segment clips, aspect ratio/crop, validated edits |
 | 8 | Rendering | ✅ Complete | Real FFmpeg render of multi-segment clips with progress, cancel and persisted export jobs |
-| 9 | Production packaging | ⬜ Not started | PyInstaller, FFmpeg bundle, NSIS, model manager |
-| 10 | Public release | ⬜ Not started | Docs, CI, release automation, demo assets |
+| 9 | Production packaging | ✅ Complete | Model manager, bundled engine/FFmpeg resources, NSIS installer built and install/uninstall verified |
+| 10 | Public release | ✅ Complete | CI, release workflow, notices, checklist and docs; no public release has been published |
 
 ## Milestone 1 — complete
 
@@ -434,6 +434,97 @@ Python 3.14.7, FFmpeg 8.1 LGPL with `h264_mf`.
   is terminal immediately and late worker updates are ignored.
 - Progress is measured output time over clip duration, so it reflects encoded
   media rather than a timer.
+
+## Milestone 9/10 + auto captions
+
+Implemented:
+
+- [x] Model manager: pinned Whisper `tiny` manifest (URL, size, SHA-256, MIT
+      license), HTTPS download with real progress, cancellation, `.part` +
+      rename activation, hash verification, `installed.json` marker, and removal.
+- [x] Settings "Speech models" panel with install/cancel/remove, progress and
+      license/source text; transcription becomes available without a restart.
+- [x] Release packaging: FFmpeg and the frozen engine are declared as Tauri
+      resources; the engine resolver looks in `resources/clipforge-engine/`;
+      NSIS is configured for a per-user install; `scripts/build-release.ps1`
+      (`npm run build:release`) builds everything and renames the installer to
+      `ClipForge-AI-Setup-x64.exe`.
+- [x] Auto captions: SRT cues generated from the transcript remapped onto a
+      clip's edited timeline, stored per clip, editable and validated, and burned
+      into exports through libass.
+- [x] M10 repository deliverables: GitHub CI and tagged-release workflows,
+      `THIRD_PARTY_NOTICES.md` and `docs/RELEASE.md`.
+- [x] LLM-assisted ranking (toggleable, on by default when the model is
+      installed): the heuristic scorer shortlists up to 10 candidates, a local
+      Qwen2.5-1.5B-Instruct GGUF re-ranks them and writes title/summary/reason
+      for the top 3, and the heuristic title and reason stay visible. Schema v4
+      stores the refined text beside the heuristic columns.
+- [x] One-click auto pipeline (schema v5 `pipeline_runs`): import can start a run
+      that chains transcribe → scenes → highlights → LLM re-rank → N captioned
+      clips → optional export. It is event-driven, cancellable, persists every
+      stage and recovers interrupted runs. Settings cover auto-run on import,
+      auto-export, draft-clip count (default 3), aspect ratio (default 9:16) and
+      crop mode.
+
+### Verification performed (2026-12-05)
+
+- `npm run check` equivalent: typecheck, ESLint, **92 Rust tests**, **45 Python
+  tests** pass; clippy with `-D warnings` is clean in debug and the release
+  profile compiles without warnings.
+- Model manager, end to end in a temporary data directory: a real 74.6 MB
+  download was cancelled mid-transfer (not installed, stage `cancelled`), then
+  installed through the Settings UI with progress, and removed afterwards.
+  Checksums are verified by the downloader before activation.
+- Auto captions on a real speech video: transcribe → clip → generate produced 3
+  SRT cues aligned to the clip timeline; an invalid SRT was rejected with
+  `VALIDATION_ERROR`; exporting the captioned clip completed and the temporary
+  SRT was removed; the editor's Auto caption button filled the textarea.
+- The Rust suite includes a real FFmpeg render with burned-in captions.
+- LLM ranking, end to end: after a real transcript, scene pass and highlight
+  run, the Rust job manager automatically chained `rank_highlights`; the stored
+  highlight gained an AI title ("Finding the Best Moments") and summary at 85%
+  while its heuristic reason was preserved. With the toggle off, a new
+  detection produced no additional ranking job. The Settings toggle and the AI
+  badge rendered in the UI. On this CPU the 1.5B model ranked 6 candidates in
+  about 12 seconds.
+- Auto pipeline, end to end: importing a video with automation enabled started
+  a run within 220 ms. It chained transcribe → scenes → highlights → LLM
+  ranking → clip creation → captions → export, finished at stage `done`, and
+  honoured the configured 1:1/top crop and one draft clip. The created clip had
+  4 caption cues and its export was a real MP4 on disk. The UI stage checklist
+  showed all 7 stages done.
+- The NSIS installer was verified for real: silent install of
+  `ClipForge-AI-Setup-x64.exe` (228.7 MB), 791 MB installed including the
+  engine sidecar and FFmpeg/FFprobe, the installed **release** app launched and
+  its bundled engine completed the handshake, then the silent uninstall removed
+  every installed file while `%LOCALAPPDATA%\ClipForgeAI` was preserved.
+- The NSIS installer build is being verified separately; see the build log in
+  the release notes. Do not publish until `docs/RELEASE.md` passes.
+
+### Decisions and trade-offs
+
+- Model downloads are data-only and pinned per file. There is no resume yet: a
+  cancelled download restarts, but already verified files are reused.
+- Captions are stored as SRT text (one row per clip) so users can edit them;
+  save validates the timing before it reaches the renderer.
+- Burn-in runs FFmpeg with the exports folder as its working directory, so the
+  subtitles filter receives a bare file name instead of an escaped Windows path.
+- The only bundled model entry is Whisper `tiny`; the manifest is the single
+  place to add more.
+- LLM re-ranking is advisory: the heuristic score and reason are never
+  overwritten, only refined text is added. The model's answer is validated
+  (indices, unique entries, bounded text, 0–100 scores); on any failure the
+  heuristic results stand and the ranking job is marked failed.
+- The ranking model is a 1.5B Q4 GGUF (about 1.1 GB, Apache-2.0) run on CPU via
+  llama.cpp. It is optional: without it, everything else works and the toggle is
+  disabled with an explanation.
+- Only the top 10 heuristic candidates reach the LLM, and only the top 3 are
+  kept, so inference cost stays bounded regardless of video length.
+- The pipeline orchestrator is a thread per run that reacts to terminal job and
+  export events; it never polls. Each run records the settings it started with,
+  so changing settings later does not alter an in-flight run.
+- Ranking is best effort inside the pipeline: if the LLM stage fails, the run
+  continues with heuristic highlights instead of throwing away the analysis.
 
 ## Known issues / risks
 

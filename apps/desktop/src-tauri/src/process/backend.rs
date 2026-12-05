@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -550,10 +550,13 @@ fn resolve_engine_command(app: &AppHandle) -> AppResult<EngineCommand> {
     }
 }
 
+#[cfg(debug_assertions)]
 fn resolve_development_command() -> AppResult<EngineCommand> {
     let engine_dir = match std::env::var_os("CLIPFORGE_AI_ENGINE_DIR") {
         Some(path) => PathBuf::from(path),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../services/ai-engine"),
+        None => {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../services/ai-engine")
+        }
     };
 
     let engine_dir = engine_dir
@@ -621,12 +624,19 @@ fn resolve_release_command(app: &AppHandle) -> AppResult<EngineCommand> {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("clipforge-engine.exe"));
             candidates.push(dir.join("clipforge-engine-x86_64-pc-windows-msvc.exe"));
+            candidates.push(dir.join("clipforge-engine").join("clipforge-engine.exe"));
         }
     }
 
-    if let Ok(resource_dir) = app.path().resource_dir() {
+    if let Ok(resource_dir) = tauri::Manager::path(app).resource_dir() {
         candidates.push(resource_dir.join("clipforge-engine.exe"));
         candidates.push(resource_dir.join("clipforge-engine-x86_64-pc-windows-msvc.exe"));
+        // The one-folder PyInstaller bundle keeps its runtime next to the exe.
+        candidates.push(
+            resource_dir
+                .join("clipforge-engine")
+                .join("clipforge-engine.exe"),
+        );
     }
 
     let program = candidates

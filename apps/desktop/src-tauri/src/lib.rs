@@ -3,10 +3,12 @@ mod commands;
 mod database;
 mod error;
 mod filesystem;
+mod jobs;
 mod media;
 mod paths;
 mod process;
 mod state;
+mod time;
 
 use std::sync::Arc;
 
@@ -53,6 +55,17 @@ pub fn run() {
                 log::warn!("The AI engine could not be started at launch: {error}");
             }
 
+            // The job manager shares the database and the engine handle. Its
+            // hook is weak, so neither side keeps the other alive forever.
+            let jobs =
+                jobs::JobManager::new(app.handle().clone(), database.clone(), Arc::clone(&backend));
+            jobs.install_hook();
+            match jobs.recover_interrupted() {
+                Ok(0) => {}
+                Ok(count) => log::warn!("Marked {count} interrupted job(s) as failed."),
+                Err(error) => log::warn!("Could not recover interrupted jobs: {error}"),
+            }
+
             // Verify the JSONL handshake in the background so a broken engine
             // is surfaced in the logs and status without blocking the window.
             let handshake_backend = Arc::clone(&backend);
@@ -73,6 +86,7 @@ pub fn run() {
                 paths,
                 db: database,
                 backend,
+                jobs,
             });
 
             log::info!("ClipForge AI {} started.", env!("CARGO_PKG_VERSION"));
@@ -91,6 +105,9 @@ pub fn run() {
             commands::media::list_media,
             commands::media::import_media,
             commands::media::remove_media,
+            commands::jobs::list_jobs,
+            commands::jobs::start_job,
+            commands::jobs::cancel_job,
         ]);
 
     let app = builder

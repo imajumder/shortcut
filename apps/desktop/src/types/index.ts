@@ -116,6 +116,29 @@ export interface MediaCapabilities {
   error: string | null;
 }
 
+export type JobStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface JobRecord {
+  id: string;
+  projectId: string;
+  mediaId: string | null;
+  jobType: string;
+  status: JobStatus;
+  progress: number;
+  currentStage: string | null;
+  errorMessage: string | null;
+  resultJson: string | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
 export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";

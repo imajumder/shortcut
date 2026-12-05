@@ -4,6 +4,7 @@ import type {
   AppInfo,
   BackendStatus,
   CreateProjectInput,
+  JobRecord,
   MediaFile,
   Project,
   SystemCapabilities,
@@ -34,6 +35,10 @@ interface AppStore {
   importing: boolean;
   importingFileName: string | null;
 
+  jobs: JobRecord[];
+  jobsState: LoadState;
+  jobsError: string | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -54,6 +59,10 @@ interface AppStore {
   loadMedia: (projectId?: string) => Promise<void>;
   importMedia: (path: string) => Promise<MediaFile | null>;
   removeMedia: (mediaId: string) => Promise<void>;
+  loadJobs: (projectId?: string) => Promise<void>;
+  startJob: (mediaId: string, jobType: string) => Promise<void>;
+  cancelJob: (jobId: string) => Promise<void>;
+  applyJobUpdate: (job: JobRecord) => void;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -87,6 +96,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   mediaError: null,
   importing: false,
   importingFileName: null,
+
+  jobs: [],
+  jobsState: "idle",
+  jobsError: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -180,8 +193,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
       media: [],
       mediaState: "idle",
       mediaError: null,
+      jobs: [],
+      jobsState: "idle",
+      jobsError: null,
     });
-    await get().loadMedia(projectId);
+    await Promise.all([get().loadMedia(projectId), get().loadJobs(projectId)]);
   },
 
   closeProject: () =>
@@ -191,6 +207,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       media: [],
       mediaState: "idle",
       mediaError: null,
+      jobs: [],
+      jobsState: "idle",
+      jobsError: null,
     }),
 
   loadMedia: async (projectId) => {
@@ -258,6 +277,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         detail: "The original file on disk was not changed.",
       });
       void get().loadProjects();
+      void get().loadJobs();
     } catch (error) {
       get().pushToast({
         kind: "error",
@@ -266,6 +286,57 @@ export const useAppStore = create<AppStore>((set, get) => ({
       });
     }
   },
+
+  loadJobs: async (projectId) => {
+    const id = projectId ?? get().activeProjectId;
+    if (!id) return;
+
+    set({ jobsState: "loading", jobsError: null });
+    try {
+      const jobs = await api.listJobs(id);
+      if (get().activeProjectId !== id) return;
+      set({ jobs, jobsState: "ready" });
+    } catch (error) {
+      if (get().activeProjectId !== id) return;
+      set({ jobsState: "error", jobsError: toApiError(error).message });
+    }
+  },
+
+  startJob: async (mediaId, jobType) => {
+    const projectId = get().activeProjectId;
+    if (!projectId) return;
+
+    try {
+      const job = await api.startJob(projectId, mediaId, jobType);
+      get().applyJobUpdate(job);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not start the job",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  cancelJob: async (jobId) => {
+    try {
+      const job = await api.cancelJob(jobId);
+      get().applyJobUpdate(job);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not cancel the job",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  applyJobUpdate: (job) =>
+    set((state) => ({
+      jobs: [job, ...state.jobs.filter((item) => item.id !== job.id)],
+      jobsState: "ready",
+      jobsError: null,
+    })),
 
   revealProject: async (projectId) => {
     try {

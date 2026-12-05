@@ -22,6 +22,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const STATUS_EVENT: &str = "backend://status";
 
+/// Receives engine events before they are forwarded to the renderer. The job
+/// manager uses it to persist progress; a weak reference prevents an Arc cycle.
+pub type EngineEventHook = Arc<dyn Fn(&str, Option<&str>, &Value) + Send + Sync>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BackendState {
@@ -61,6 +65,7 @@ pub struct BackendManager {
     status: Mutex<BackendStatus>,
     process: Mutex<Option<RunningProcess>>,
     pending: Mutex<HashMap<String, mpsc::Sender<Result<Value, String>>>>,
+    event_hook: Mutex<Option<EngineEventHook>>,
 }
 
 impl BackendManager {
@@ -75,7 +80,16 @@ impl BackendManager {
             }),
             process: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
+            event_hook: Mutex::new(None),
         }
+    }
+
+    /// Install the event listener. Called once during setup.
+    pub fn set_event_hook(&self, hook: EngineEventHook) {
+        *self
+            .event_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
     }
 
     pub fn status(&self) -> BackendStatus {
@@ -360,11 +374,24 @@ impl BackendManager {
 
     fn handle_event(&self, event: &str, job_id: Option<String>, data: Value) {
         log::info!("AI engine event {event} (job {job_id:?})");
+
+        let hook = self
+            .event_hook
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(event, job_id.as_deref(), &data);
+        }
+
+        // Tauri event names may only contain alphanumerics, '-', '/', ':' and
+        // '_', so the protocol's dotted names are forwarded with '/' instead.
+        let forwarded = event.replace('.', "/");
         if let Err(error) = self
             .app
-            .emit(event, json!({ "jobId": job_id, "data": data }))
+            .emit(&forwarded, json!({ "jobId": job_id, "data": data }))
         {
-            log::warn!("Could not forward AI engine event {event}: {error}");
+            log::warn!("Could not forward AI engine event {forwarded}: {error}");
         }
     }
 
@@ -418,8 +445,19 @@ impl BackendManager {
         if let Some(mut running) = running {
             let id = Uuid::new_v4().to_string();
             let frame = protocol::shutdown_frame(&id);
+
+            // Register the request so its acknowledgement is not reported as
+            // an unknown response while we wait for the process to exit.
+            let (sender, receiver) = mpsc::channel();
+            self.pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(id.clone(), sender);
+
             let _ = writeln!(running.stdin, "{frame}");
             let _ = running.stdin.flush();
+            let _ = receiver.recv_timeout(Duration::from_secs(2));
+            self.take_pending(&id);
 
             for _ in 0..10 {
                 if matches!(running.child.try_wait(), Ok(Some(_))) {

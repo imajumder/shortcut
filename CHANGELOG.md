@@ -10,6 +10,9 @@ versions follow Semantic Versioning.
 - Milestone 1 foundation: Tauri 2 + React 19 + TypeScript shell.
 - Milestone 2 media engine: pinned, checksum-verified LGPL FFmpeg/FFprobe;
   real FFprobe metadata, JPEG thumbnails, project media library and playback.
+- Milestone 3 job engine: concurrent Python job runner with progress and
+  cooperative cancellation, persisted job records, crash recovery, a real
+  SHA-256/container fingerprint job, and a PyInstaller sidecar build.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -29,6 +32,10 @@ versions follow Semantic Versioning.
   arbitrary files.
 - Import is a single blocking worker command with a hard FFprobe/FFmpeg timeout;
   the UI shows a real busy state and never a fake progress percentage.
+- Database schema v3 adds `analysis_jobs.result_json`; job state transitions are
+  guarded so late engine events cannot change a terminal job.
+- Engine events are persisted by the Rust job manager before the UI is notified;
+  Tauri-incompatible dotted event names are forwarded as `job/*`.
 
 ### Fixed
 
@@ -47,15 +54,21 @@ versions follow Semantic Versioning.
   through `asset.localhost` (`readyState` 4) and persistence across a restart.
 - Duplicate imports are rejected as conflicts; removing media deletes only the
   reference and generated thumbnail and leaves the source file untouched.
+- Job engine on a 1 GiB file: cancellation at 3.2% stayed cancelled, a completed
+  scan matched an independently computed SHA-256 and byte count, jobs survived a
+  restart, and a force-killed scan was recovered as failed on the next launch.
+- The frozen engine executable answered `ping` and `shutdown` over a real pipe.
 
 ### Known limitations
 
-- Media import and playback are implemented (Milestone 2). Transcription,
-  highlight detection, the editor and export are not (Milestones 3–8). The UI
-  does not pretend otherwise.
-- The built-in player uses Chromium codecs. Unsupported containers/codecs show an
-  explicit note; preview transcoding is not implemented yet.
-- FFmpeg is downloaded for development but not yet bundled into the installer.
+- Media import, playback and the job engine are implemented (Milestones 2–3).
+  Transcription, highlight detection, the editor and export are not
+  (Milestones 4–8). The UI does not pretend otherwise.
+- Only the `media_fingerprint` job exists today; analysis job types are added
+  when their real implementations land.
+- Jobs run one at a time, so a long job delays queued jobs.
+- The frozen engine is built but not yet bundled into the installer; FFmpeg is
+  likewise downloaded for development only.
 - No installer yet (Milestone 9).
 - Python ML dependencies are not installed; the engine reports their absence
   truthfully.

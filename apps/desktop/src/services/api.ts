@@ -4,6 +4,7 @@ import type {
   BackendPing,
   BackendStatus,
   CreateProjectInput,
+  JobRecord,
   MediaCapabilities,
   MediaFile,
   Project,
@@ -46,6 +47,15 @@ export const api = {
 
   removeMedia: (mediaId: string) =>
     invoke<void>("remove_media", { mediaId }),
+
+  listJobs: (projectId: string) =>
+    invoke<JobRecord[]>("list_jobs", { projectId }),
+
+  startJob: (projectId: string, mediaId: string, jobType: string) =>
+    invoke<JobRecord>("start_job", { projectId, mediaId, jobType }),
+
+  cancelJob: (jobId: string) =>
+    invoke<JobRecord>("cancel_job", { jobId }),
 };
 
 export class ApiError extends Error {

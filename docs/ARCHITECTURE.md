@@ -79,11 +79,11 @@ Error response:
  "error":{"code":"METHOD_NOT_FOUND","message":"...", "details":null}}
 ```
 
-Unsolicited event (progress, crash-adjacent state, future job events):
+Unsolicited event (job lifecycle and progress):
 
 ```json
 {"protocol":"clipforge.ipc/1","type":"event","event":"job.progress",
- "job_id":"<uuid>","data":{...}}
+ "job_id":"<uuid>","data":{"progress":0.42,"stage":"hashing"}}
 ```
 
 Rules:
@@ -95,8 +95,11 @@ Rules:
   protocol and is treated as a bug.
 - The Rust supervisor restarts the engine on the next request after a crash,
   emits `backend://status`, and fails in-flight requests with a clear error.
-- Job IDs are persisted in SQLite before work begins (M3). Completed analysis
-  artifacts are written atomically so a crash cannot destroy prior results.
+- Job IDs are persisted in SQLite before work begins. The Rust job manager
+  persists `job.started`/`job.progress`/terminal events before notifying the UI,
+  and marks jobs left running by a crash as failed on the next launch.
+- Jobs run on a worker thread so the main loop can still process `job.cancel`;
+  cancellation is cooperative between units of work.
 
 ## 4. Rust core
 
@@ -107,10 +110,11 @@ Rules:
 | `commands/` | Narrow Tauri command surface; validates input, delegates |
 | `database/` | Connection, migrations, typed project/media/job queries |
 | `media/` | Tool discovery, FFprobe parsing, thumbnails, import/removal |
+| `jobs/` | Job dispatch, event persistence, cancellation, crash recovery |
 | `process/` | Python lifecycle, JSONL encoder/decoder, pending requests |
 | `filesystem/` | Atomic writes, filename sanitisation, project tree |
 | `capabilities.rs` | CPU/RAM/disk/GPU probe (sysinfo + DXGI) |
-| `state.rs` | Shared app state (`AppPaths`, DB, backend handle) |
+| `state.rs` | Shared app state (`AppPaths`, DB, backend and job handles) |
 | `error.rs` | One serialisable error type for every command |
 
 ### Path and security rules
@@ -171,7 +175,7 @@ vision/         PySceneDetect, frame sampling, quality (M5)
 highlights/     segmentation + candidates (M6)
 scoring/        explainable weighted scoring (M6)
 embeddings/     semantic similarity (M6)
-jobs/           cancellable job execution (M3)
+jobs/           worker pool, progress events, cancellation (M3)
 models/         model registry + checksum downloader (M9)
 rendering/      render plan generation (M8)
 utils/          time, files
@@ -263,6 +267,11 @@ restart, the Python engine answers `ping`, and Rust/Python unit tests pass.
 Milestone 2 is complete only when: a real video imports with FFprobe metadata and
 a generated thumbnail, duplicate imports are rejected, playback works through the
 allow-listed asset protocol, removal leaves the source untouched, and the app
-survives a restart with the media record intact. Later milestones may not build
-on unstable media/timestamp foundations (Milestone 2 must land before the editor
-work in Milestone 7).
+survives a restart with the media record intact.
+
+Milestone 3 is complete only when: a real engine job reports persisted progress,
+can be cancelled mid-run without a fabricated final state, survives a restart,
+and an interrupted job is recovered as failed.
+
+Later milestones may not build on unstable media/timestamp foundations
+(Milestone 2 must land before the editor work in Milestone 7).

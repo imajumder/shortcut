@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -33,6 +33,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 2)?;
         transaction.commit()?;
         version = 2;
+    }
+
+    if version < 3 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V3)?;
+        transaction.pragma_update(None, "user_version", 3)?;
+        transaction.commit()?;
+        version = 3;
     }
 
     Ok(version)
@@ -222,6 +230,12 @@ CREATE UNIQUE INDEX idx_media_project_path
     ON media_files(project_id, path COLLATE NOCASE);
 "#;
 
+/// v3 stores the structured result of a finished analysis job so it survives a
+/// restart without a second file on disk.
+const SCHEMA_V3: &str = r#"
+ALTER TABLE analysis_jobs ADD COLUMN result_json TEXT;
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,7 +285,7 @@ mod tests {
             .expect("media");
 
         let version = migrate(&mut connection).expect("upgrade");
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let (name, thumbnail): (String, Option<String>) = connection
             .query_row(
@@ -294,6 +308,52 @@ mod tests {
             duplicate.is_err(),
             "duplicate path must be rejected case-insensitively"
         );
+    }
+
+    #[test]
+    fn upgrades_v2_database_with_job_results() {
+        let mut connection = Connection::open_in_memory().expect("in-memory db");
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        connection.execute_batch(SCHEMA_V1).expect("v1 schema");
+        connection.execute_batch(SCHEMA_V2).expect("v2 schema");
+        connection
+            .pragma_update(None, "user_version", 2)
+            .expect("set v2");
+
+        connection
+            .execute(
+                "INSERT INTO projects
+                    (id, name, description, directory, created_at, updated_at)
+                 VALUES ('p1', 'Jobs', '', 'C:/Jobs', '2026-01-01', '2026-01-01')",
+                [],
+            )
+            .expect("project");
+        connection
+            .execute(
+                "INSERT INTO analysis_jobs
+                    (id, project_id, job_type, status, created_at, updated_at)
+                 VALUES ('j1', 'p1', 'media_fingerprint', 'completed', '2026-01-01', '2026-01-01')",
+                [],
+            )
+            .expect("job");
+
+        assert_eq!(migrate(&mut connection).expect("upgrade"), 3);
+        connection
+            .execute(
+                "UPDATE analysis_jobs SET result_json = '{\"sha256\":\"abc\"}' WHERE id = 'j1'",
+                [],
+            )
+            .expect("store result");
+        let stored: String = connection
+            .query_row(
+                "SELECT result_json FROM analysis_jobs WHERE id = 'j1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read result");
+        assert_eq!(stored, "{\"sha256\":\"abc\"}");
     }
 
     #[test]

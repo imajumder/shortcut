@@ -25,6 +25,8 @@ Controls in place or planned:
   filesystem plugin access.
 - Media playback uses Tauri's asset protocol with a runtime scope populated only
   from database-derived paths; no renderer-supplied path is allow-listed.
+- Job types are allow-listed in Rust; the renderer cannot ask the engine to run
+  an arbitrary handler, and job paths come from the media database.
 - Transcripts and model output are rendered as text, never as HTML.
 - Downloads (models) require HTTPS, pinned checksums and atomic activation.
 - No auto-execution of project files or downloaded content.

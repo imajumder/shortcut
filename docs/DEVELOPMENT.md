@@ -54,6 +54,7 @@ $env:CLIPFORGE_PYTHON = "C:\Path\To\python.exe"
 | `npm run test:rust` | Rust tests (DB, paths, protocol, real media import) |
 | `npm run test:python` | Pytest for the AI engine |
 | `npm run check` | Typecheck + lint + Rust + Python tests |
+| `npm run build:engine` | Freeze the engine sidecar with PyInstaller |
 | `npm run build` | Production frontend bundle |
 | `npm run tauri build` | Windows installer (after M9 packaging work) |
 
@@ -87,6 +88,30 @@ development fallbacks are compiled out.
 The engine is launched as `python -m clipforge.main` with `PYTHONPATH` pointing
 at `src`. stdout carries JSONL protocol frames only; stderr carries logs and is
 written to the app log directory.
+
+## Background jobs
+
+Analysis work runs through the job engine rather than blocking the protocol loop:
+
+1. Rust inserts a `analysis_jobs` row (`queued`) and sends `job.start`.
+2. Python runs the handler on a worker thread and emits `job.started`,
+   `job.progress`, then one terminal event (`job.completed`, `job.failed` or
+   `job.cancelled`).
+3. Rust persists each event before emitting `job://updated` to the UI.
+4. `job.cancel` sets a cooperative flag; the handler checks it between units of
+   work.
+
+Jobs left `queued`/`running` by a crash are marked failed on the next launch.
+Only job types with a real Python handler are offered in the UI.
+
+## Frozen engine sidecar
+
+`npm run build:engine` produces
+`services/ai-engine/dist/clipforge-engine/clipforge-engine.exe` (one-folder). The
+build is git-ignored. Release packaging copies the whole folder and Tauri looks
+for `clipforge-engine.exe` beside the app or in its resources. PyInstaller is a
+development-only dependency; the frozen bundle contains our MIT code and the
+Python runtime.
 
 ## Repository layout
 

@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 2 complete)
+Last updated: 2026-12-05 (Milestone 3 complete)
 
 ## Milestones
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-05 (Milestone 2 complete)
 | --- | --- | --- | --- |
 | 1 | Application foundation | ✅ Complete | Shell, DB, project management, IPC and dashboard verified on Windows 11 |
 | 2 | Media engine | ✅ Complete | FFmpeg pin/fetch, FFprobe metadata, thumbnails, playback, removal verified with real media |
-| 3 | Python backend integration | 🟨 Partial | JSONL IPC + process supervisor done; PyInstaller sidecar and job manager pending |
+| 3 | Python backend integration | ✅ Complete | Concurrent job manager with progress/cancel events, persisted jobs, crash recovery, frozen sidecar |
 | 4 | Transcription + audio | ⬜ Not started | Requires Python 3.12 toolchain and model downloader |
 | 5 | Visual intelligence | ⬜ Not started | PySceneDetect + frame sampling |
 | 6 | Highlight intelligence | ⬜ Not started | Segmentation, scoring, explanations |
@@ -132,6 +132,65 @@ Python 3.14.7, no CUDA device.
 - Import is one command, but the UI exposes it as a busy state rather than a
   fake percentage because FFprobe/thumbnail time is not reliably knowable.
 
+## Milestone 3 — complete
+
+Implemented:
+
+- [x] Python job runner on a worker pool while the protocol loop keeps reading
+      stdin, so `job.cancel` is handled during work. Progress frames are coalesced
+      and only ever report completed real work.
+- [x] Cooperative cancellation between work units, with `job.started`,
+      `job.progress`, `job.completed`, `job.failed` and `job.cancelled` events.
+- [x] Real `media_fingerprint` job: streams the file, computes SHA-256, detects
+      the container from magic bytes, reports byte-based progress and cancels
+      between chunks. Expected failures are user-readable; crashes cannot kill
+      the engine.
+- [x] SQLite schema v3 (`analysis_jobs.result_json`) and typed job persistence:
+      queued → running → terminal transitions, guarded so late events cannot
+      change a finished job.
+- [x] Rust `JobManager`: starts jobs, persists every engine event, forwards
+      normalized `job://updated` records to the UI, cancels safely (including the
+      start/cancel race), and recovers interrupted jobs on the next launch.
+- [x] Project workspace job panel: real progress bar, stage, cancel, SHA-256 and
+      container result, and honest failure text.
+- [x] PyInstaller one-folder sidecar build (`scripts/build-engine.ps1`,
+      `npm run build:engine`) and a real handshake against the frozen executable.
+- [x] Tests: Python job/fingerprint/cancellation/frame-concurrency suites, Rust
+      job lifecycle/terminal-guard/recovery tests, and a v2→v3 migration test.
+
+### Verification performed (2026-12-05)
+
+Environment: Windows 11 (build 26300), Node 24.21, Rust 1.98.1 MSVC,
+Python 3.14.7, no CUDA device.
+
+- `npm run check` equivalent: typecheck, ESLint, **58 Rust tests**, **25 Python
+  tests** pass; `cargo clippy --all-targets -- -D warnings` is clean.
+- Frozen sidecar (`PyInstaller 6.22.3`, Python 3.14) answered a real `ping` and
+  `shutdown` over stdin/stdout with valid protocol frames.
+- CDP-driven end-to-end on a 1 GiB file: a running scan was cancelled at 3.2%
+  and stayed cancelled; a second scan completed at 100% with a SHA-256 that
+  matched an independently computed digest and the exact byte count.
+- Persistence: completed and cancelled jobs survived a full app restart.
+- Crash recovery: a scan at 40.6% was interrupted by force-killing the app; on
+  restart it was marked failed with "ClipForge stopped before this job finished.
+  Run it again." while finished jobs stayed intact.
+- Smoke projects, database rows and the 1 GiB temp file were removed afterwards;
+  no orphaned app or Python process remained.
+
+### Decisions and trade-offs
+
+- Jobs execute sequentially (`max_workers=1`) to protect the 13.6 GB target
+  machine from parallel model memory spikes. Additional jobs queue in the
+  executor; the UI shows them as dispatched with real progress once they start.
+- Rust owns job state; Python only reports events. Every UI update is read back
+  from SQLite, so the renderer cannot display progress that was not persisted.
+- Progress is byte-based for the fingerprint job, not time-based. There is no
+  ETA because throughput varies by disk and file.
+- The event hook is a weak reference to avoid an Arc cycle between the backend
+  manager and the job manager.
+- Tauri event names cannot contain dots, so protocol `job.*` events are forwarded
+  as `job/*`; the persisted `job://updated` record is what the UI consumes.
+
 ## Known issues / risks
 
 - FFmpeg is verified on the dev machine but is not yet copied into the Tauri
@@ -142,11 +201,16 @@ Python 3.14.7, no CUDA device.
   is a later milestone.
 - Import blocks a worker thread while FFprobe/thumbnail run; a single huge or
   unreachable file can occupy that worker for up to the 60 s/120 s timeouts.
-- Dev machine has Python **3.14**; faster-whisper/CTranslate2/PyAV wheels are not
-  guaranteed. Pin 3.12 before the M3 packaging spike.
+- Dev machine has Python **3.14**; the frozen sidecar builds and runs there, but
+  faster-whisper/CTranslate2/PyAV ML wheels are not guaranteed. Pin 3.12 before
+  the M4 model work.
+- The frozen engine is built but not yet wired into the Tauri release bundle or
+  NSIS installer; release resolution already looks for `clipforge-engine.exe`
+  beside the app or in resources (M9).
+- Jobs run one at a time; a long model job will delay queued jobs. A visible
+  queue is planned with the analysis UI.
 - GPU is AMD Radeon 860M (no CUDA). This is intentional: CPU-first development.
-- The bundled-model and installer pipeline (M9) is unproven; PyInstaller and
-  NSIS still need a spike.
+- NSIS packaging is still unproven (M9).
 
 ## Architectural decisions (ADR summary)
 
@@ -159,9 +223,9 @@ Python 3.14.7, no CUDA device.
 
 ## Next development steps
 
-1. Start M3: Python 3.12 toolchain and PyInstaller sidecar spike, then a job
-   manager with real progress/cancellation events.
-2. Add transcript/audio extraction and model downloader with checksum-verified
-   activation; keep unavailable models and signals hidden.
-3. Keep the media layer stable while adding timestamped analysis: no editor work
-   before M2 metadata/timestamps have integration coverage.
+1. Start M4: audio extraction/waveform analysis and speech transcription on
+   Python 3.12 with the model downloader (checksum-verified, license shown).
+2. Store transcripts and timestamped segments in the existing schema and show
+   them only when a real model produced them.
+3. Keep the job framework as the only execution path for analysis; add stages
+   as real Python handlers, never as fake progress.

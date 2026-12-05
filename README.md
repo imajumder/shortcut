@@ -7,11 +7,11 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** Milestones 1 and 2 (desktop shell, project system,
-> Python IPC foundation, and local media import/playback) are implemented and
-> verified on Windows 11. AI analysis, the editor and export are the next
-> milestones. The app never displays mock results; unfinished features are not
-> exposed as buttons.
+> **Status: early alpha.** Milestones 1–3 (desktop shell, project system, Python
+> IPC foundation, local media import/playback, and the background job engine) are
+> implemented and verified on Windows 11. AI analysis, the editor and export are
+> the next milestones. The app never displays mock results; unfinished features
+> are not exposed as buttons.
 
 ## Why ClipForge
 
@@ -45,9 +45,10 @@ Prerequisites: Windows 10/11 x64, Node 24+, Rust 1.98 MSVC, VS 2022 C++ build
 tools, Python 3.11+ (3.12 recommended for the full AI stack).
 
 ```powershell
-npm run setup   # deps, Python venv and the pinned LGPL FFmpeg build
-npm run dev     # launches Vite + Tauri
-npm run check   # typecheck, lint, Rust tests, Python tests
+npm run setup         # deps, Python venv and the pinned LGPL FFmpeg build
+npm run dev           # launches Vite + Tauri
+npm run check         # typecheck, lint, Rust tests, Python tests
+npm run build:engine  # freezes the Python engine sidecar with PyInstaller
 ```
 
 `npm run setup` downloads FFmpeg from a pinned URL and verifies its SHA-256 and

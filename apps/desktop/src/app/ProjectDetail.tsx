@@ -1,19 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   ArrowLeft,
   Clock,
   Film,
+  Fingerprint,
   FolderOpen,
   Music,
   RefreshCw,
+  Square,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
-import type { MediaFile } from "../types";
+import type { JobRecord, MediaFile } from "../types";
 import {
   formatBytes,
   formatDate,
@@ -56,6 +59,45 @@ function resolutionLabel(media: MediaFile): string {
     return `${media.width} × ${media.height}`;
   }
   return "Audio";
+}
+
+interface FingerprintResult {
+  sha256: string;
+  sizeBytes: number;
+  container: string;
+}
+
+function parseFingerprint(resultJson: string | null): FingerprintResult | null {
+  if (!resultJson) return null;
+  try {
+    const value = JSON.parse(resultJson) as Partial<FingerprintResult>;
+    if (
+      typeof value.sha256 === "string" &&
+      typeof value.sizeBytes === "number" &&
+      typeof value.container === "string"
+    ) {
+      return {
+        sha256: value.sha256,
+        sizeBytes: value.sizeBytes,
+        container: value.container,
+      };
+    }
+  } catch {
+    // Stored results are produced by us, but never trust a string blindly.
+  }
+  return null;
+}
+
+const JOB_STATUS_LABEL: Record<JobRecord["status"], string> = {
+  queued: "Queued",
+  running: "Running",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+function isActiveJob(job: JobRecord): boolean {
+  return job.status === "queued" || job.status === "running";
 }
 
 function MediaPreview({ media }: { media: MediaFile }) {
@@ -154,15 +196,46 @@ export function ProjectDetail() {
   const loadMedia = useAppStore((state) => state.loadMedia);
   const importMedia = useAppStore((state) => state.importMedia);
   const removeMedia = useAppStore((state) => state.removeMedia);
+  const jobs = useAppStore((state) => state.jobs);
+  const startJob = useAppStore((state) => state.startJob);
+  const cancelJob = useAppStore((state) => state.cancelJob);
+  const applyJobUpdate = useAppStore((state) => state.applyJobUpdate);
   const revealProject = useAppStore((state) => state.revealProject);
   const pushToast = useAppStore((state) => state.pushToast);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<MediaFile | null>(null);
 
+  // Job updates come from the Rust job manager, which persists every state
+  // change before emitting it. The listener is removed on unmount.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    let disposed = false;
+    void listen<JobRecord>("job://updated", (event) => {
+      applyJobUpdate(event.payload);
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [applyJobUpdate]);
+
   const project = projects.find((item) => item.id === activeProjectId) ?? null;
   const selected =
     media.find((item) => item.id === selectedId) ?? media[0] ?? null;
+
+  const selectedJobs = selected
+    ? jobs.filter((job) => job.mediaId === selected.id)
+    : [];
+  const latestJob = selectedJobs[0] ?? null;
+  const activeJob = selectedJobs.find(isActiveJob) ?? null;
+  const fingerprint =
+    latestJob?.status === "completed"
+      ? parseFingerprint(latestJob.resultJson)
+      : null;
 
   const handleImport = async () => {
     try {
@@ -455,6 +528,104 @@ export function ProjectDetail() {
                     </dd>
                   </div>
                 </dl>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Content scan</span>
+                      <p>
+                        Reads the file once to compute its SHA-256 fingerprint
+                        and detect the container. Runs locally and can be
+                        cancelled.
+                      </p>
+                    </div>
+                    {activeJob ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<Square size={13} />}
+                        onClick={() => void cancelJob(activeJob.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Fingerprint size={15} />}
+                        onClick={() =>
+                          void startJob(selected.id, "media_fingerprint")
+                        }
+                      >
+                        Scan
+                      </Button>
+                    )}
+                  </div>
+
+                  {latestJob ? (
+                    <div className="job-status">
+                      <div className="job-status__row">
+                        <span
+                          className={`job-badge job-badge--${latestJob.status}`}
+                        >
+                          {JOB_STATUS_LABEL[latestJob.status]}
+                        </span>
+                        <span className="job-status__stage">
+                          {latestJob.currentStage
+                            ? `${latestJob.currentStage} · `
+                            : ""}
+                          {isActiveJob(latestJob)
+                            ? `${Math.round(latestJob.progress * 100)}%`
+                            : formatDate(latestJob.updatedAt)}
+                        </span>
+                      </div>
+
+                      {isActiveJob(latestJob) ? (
+                        <div
+                          className="progress"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={Math.round(latestJob.progress * 100)}
+                          aria-label="Content scan progress"
+                        >
+                          <div
+                            className="progress__bar"
+                            style={{
+                              width: `${Math.round(latestJob.progress * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      ) : null}
+
+                      {latestJob.status === "failed" &&
+                      latestJob.errorMessage ? (
+                        <p className="job-status__error">
+                          {latestJob.errorMessage}
+                        </p>
+                      ) : null}
+
+                      {fingerprint ? (
+                        <dl className="job-result">
+                          <div>
+                            <dt>SHA-256</dt>
+                            <dd title={fingerprint.sha256}>
+                              <code>{fingerprint.sha256}</code>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>Container</dt>
+                            <dd>{fingerprint.container}</dd>
+                          </div>
+                          <div>
+                            <dt>Scanned</dt>
+                            <dd>{formatBytes(fingerprint.sizeBytes)}</dd>
+                          </div>
+                        </dl>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
 
                 <div className="media-stage__footnote">
                   <Clock size={14} aria-hidden="true" />

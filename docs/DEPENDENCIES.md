@@ -137,14 +137,17 @@ Before publishing `v0.1.0`:
 
 ## 8. Current gaps
 
-- Python 3.14 is installed on the dev machine; the ML stack is not yet
-  validated against it. The engine will target **Python 3.12** for packaging.
-  The protocol layer currently uses only the standard library, with Pydantic
-  added as an optional runtime dependency once the venv is created.
+- Python 3.14 is installed on the dev machine. PyInstaller 6.22.3 successfully
+  froze and ran the engine there (verified with a real `ping`/`shutdown` pipe in
+  Milestone 3), but the ML stack is not yet validated against it. The engine will
+  still target **Python 3.12** for the ML packaging work.
 - FFmpeg is pinned and verified for development in `services/media-tools/ffmpeg`
   but is not yet copied into the Tauri resource bundle. Milestone 9 must ship the
   folder plus its license/source offer; the installer must fail the build if the
   binary reports GPL components.
+- The frozen engine sidecar exists (`npm run build:engine`) but is not yet
+  bundled by Tauri or the installer; the release resolver already looks for it
+  beside the app executable or in resources.
 - The H.264 path assumes Windows Media Foundation (`h264_mf`). It is present in
   the pinned build on this machine, but export code that consumes it does not
   exist until Milestone 8; no export preset is exposed yet.

@@ -1,0 +1,418 @@
+import { useState } from "react";
+import {
+  CheckCircle2,
+  Copy,
+  Cpu,
+  Database,
+  FolderOpen,
+  Gauge,
+  HardDrive,
+  Info,
+  MemoryStick,
+  RefreshCw,
+  ShieldCheck,
+  Terminal,
+  XCircle,
+} from "lucide-react";
+import { api, toApiError } from "../services/api";
+import { useAppStore } from "../stores/appStore";
+import type { BackendPing } from "../types";
+import { formatBytes } from "../utils/format";
+import { Button } from "../components/common/Button";
+import { Card } from "../components/common/Card";
+import { StatusDot } from "../components/common/StatusDot";
+
+function CopyPath({ value }: { value: string }) {
+  const pushToast = useAppStore((state) => state.pushToast);
+  const [copied, setCopied] = useState(false);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      pushToast({
+        kind: "error",
+        title: "Could not copy path",
+        detail: "Clipboard access was denied.",
+      });
+    }
+  };
+
+  return (
+    <div className="path-row">
+      <code title={value}>{value}</code>
+      <Button
+        variant="ghost"
+        size="sm"
+        icon={copied ? <CheckCircle2 size={14} /> : <Copy size={14} />}
+        onClick={() => void copy()}
+        aria-label={`Copy path ${value}`}
+      >
+        {copied ? "Copied" : "Copy"}
+      </Button>
+    </div>
+  );
+}
+
+export function Settings() {
+  const appInfo = useAppStore((state) => state.appInfo);
+  const capabilities = useAppStore((state) => state.capabilities);
+  const capabilitiesState = useAppStore((state) => state.capabilitiesState);
+  const capabilitiesError = useAppStore((state) => state.capabilitiesError);
+  const loadCapabilities = useAppStore((state) => state.loadCapabilities);
+  const backend = useAppStore((state) => state.backend);
+  const backendError = useAppStore((state) => state.backendError);
+  const refreshBackend = useAppStore((state) => state.refreshBackend);
+  const revealAppPath = useAppStore((state) => state.revealAppPath);
+
+  const [ping, setPing] = useState<BackendPing | null>(null);
+  const [pinging, setPinging] = useState(false);
+  const [pingError, setPingError] = useState<string | null>(null);
+
+  const runHealthCheck = async () => {
+    setPinging(true);
+    setPingError(null);
+    try {
+      const result = await api.pingBackend();
+      setPing(result);
+      await refreshBackend();
+    } catch (error) {
+      setPing(null);
+      setPingError(toApiError(error).message);
+    } finally {
+      setPinging(false);
+    }
+  };
+
+  const installedPackages = ping
+    ? Object.entries(ping.capabilities.packages).filter(([, installed]) => installed)
+    : [];
+  const missingPackages = ping
+    ? Object.entries(ping.capabilities.packages).filter(([, installed]) => !installed)
+    : [];
+
+  return (
+    <div className="screen">
+      <header className="screen__header">
+        <div>
+          <p className="eyebrow">Preferences</p>
+          <h1>Settings</h1>
+          <p className="screen__subtitle">
+            Hardware, storage and privacy information for this installation.
+          </p>
+        </div>
+      </header>
+
+      <div className="settings-grid">
+        <Card className="panel settings-span-2">
+          <div className="panel__header">
+            <div className="panel__title">
+              <Gauge size={18} />
+              <h2>Processing engine</h2>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              onClick={() => void runHealthCheck()}
+              loading={pinging}
+            >
+              Run health check
+            </Button>
+          </div>
+
+          <div className="engine-row">
+            <div>
+              <span className="field__label">Status</span>
+              <StatusDot state={backend?.state ?? "offline"} />
+            </div>
+            <div>
+              <span className="field__label">Engine version</span>
+              <strong>{ping?.engineVersion ?? backend?.engineVersion ?? "—"}</strong>
+            </div>
+            <div>
+              <span className="field__label">Process ID</span>
+              <strong>{backend?.pid ?? "—"}</strong>
+            </div>
+            <div>
+              <span className="field__label">Protocol</span>
+              <strong>{ping?.protocol ?? appInfo?.protocolVersion ?? "—"}</strong>
+            </div>
+          </div>
+
+          {backendError ? (
+            <p className="notice notice--error notice--inline">{backendError}</p>
+          ) : null}
+          {pingError ? (
+            <p className="notice notice--error notice--inline">{pingError}</p>
+          ) : null}
+
+          {ping ? (
+            <div className="health-result">
+              <div className="health-result__head">
+                <CheckCircle2 size={16} className="check-list__ok" />
+                <span>
+                  Engine responded · Python {ping.pythonVersion} ·{" "}
+                  {ping.capabilities.cpuCount} CPU cores
+                </span>
+              </div>
+              <div className="package-cols">
+                <div>
+                  <span className="field__label">AI packages detected</span>
+                  {installedPackages.length === 0 ? (
+                    <p className="panel__text">
+                      None yet. The analysis stack is installed with the packaged
+                      engine in a later milestone.
+                    </p>
+                  ) : (
+                    <ul className="package-list">
+                      {installedPackages.map(([name]) => (
+                        <li key={name}>
+                          <CheckCircle2 size={13} /> {name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <span className="field__label">Not installed</span>
+                  <ul className="package-list package-list--muted">
+                    {missingPackages.map(([name]) => (
+                      <li key={name}>
+                        <XCircle size={13} /> {name}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="panel__text">
+              The health check starts the local Python engine if needed and
+              verifies the JSONL protocol. It does not run AI analysis.
+            </p>
+          )}
+        </Card>
+
+        <Card className="panel">
+          <div className="panel__header">
+            <div className="panel__title">
+              <Cpu size={18} />
+              <h2>Hardware</h2>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              onClick={() => void loadCapabilities()}
+              loading={capabilitiesState === "loading"}
+              aria-label="Refresh hardware information"
+            />
+          </div>
+
+          {capabilitiesError ? (
+            <p className="notice notice--error notice--inline">{capabilitiesError}</p>
+          ) : null}
+
+          {capabilities ? (
+            <>
+              <dl className="detail-list">
+                <div>
+                  <dt>CPU</dt>
+                  <dd>{capabilities.cpuBrand}</dd>
+                </div>
+                <div>
+                  <dt>Cores</dt>
+                  <dd>
+                    {capabilities.physicalCores} physical ·{" "}
+                    {capabilities.logicalCores} logical
+                  </dd>
+                </div>
+                <div>
+                  <dt>Memory</dt>
+                  <dd>
+                    {formatBytes(capabilities.availableMemoryBytes)} available of{" "}
+                    {formatBytes(capabilities.totalMemoryBytes)}
+                  </dd>
+                </div>
+                <div>
+                  <dt>GPU</dt>
+                  <dd>
+                    {capabilities.gpus.length === 0
+                      ? "Not detected"
+                      : capabilities.gpus
+                          .map((gpu) => gpu.model ?? gpu.vendor ?? "Unknown adapter")
+                          .join(", ")}
+                  </dd>
+                </div>
+              </dl>
+              <div className="disk-list">
+                <span className="field__label">
+                  <HardDrive size={13} /> Disks
+                </span>
+                {capabilities.disks.map((disk) => (
+                  <div key={`${disk.mountPoint}-${disk.name}`} className="disk-row">
+                    <span className="disk-row__name">
+                      {disk.mountPoint} · {disk.name}
+                    </span>
+                    <span className="disk-row__free">
+                      {formatBytes(disk.availableBytes)} free
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <p className="panel__text panel__text--fine">
+                CPU-first processing. NVIDIA CUDA is optional and is only offered
+                when a compatible runtime and sufficient VRAM are detected.
+              </p>
+            </>
+          ) : (
+            <p className="panel__text">Reading hardware information…</p>
+          )}
+        </Card>
+
+        <Card className="panel">
+          <div className="panel__header">
+            <div className="panel__title">
+              <Database size={18} />
+              <h2>Storage</h2>
+            </div>
+          </div>
+
+          {appInfo ? (
+            <div className="storage-list">
+              <div>
+                <span className="field__label">Projects folder</span>
+                <CopyPath value={appInfo.projectsRoot} />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<FolderOpen size={14} />}
+                  onClick={() => void revealAppPath("projects")}
+                >
+                  Open
+                </Button>
+              </div>
+              <div>
+                <span className="field__label">Application data</span>
+                <CopyPath value={appInfo.dataDir} />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<FolderOpen size={14} />}
+                  onClick={() => void revealAppPath("data")}
+                >
+                  Open
+                </Button>
+              </div>
+              <div>
+                <span className="field__label">Project database</span>
+                <CopyPath value={appInfo.databasePath} />
+              </div>
+              <div>
+                <span className="field__label">Logs</span>
+                <CopyPath value={appInfo.logsDir} />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<FolderOpen size={14} />}
+                  onClick={() => void revealAppPath("logs")}
+                >
+                  Open
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <p className="panel__text">Resolving storage locations…</p>
+          )}
+        </Card>
+
+        <Card className="panel">
+          <div className="panel__header">
+            <div className="panel__title">
+              <ShieldCheck size={18} />
+              <h2>Privacy</h2>
+            </div>
+          </div>
+          <ul className="check-list check-list--compact">
+            <li>
+              <CheckCircle2 size={15} className="check-list__ok" />
+              <div>
+                <strong>Local processing only</strong>
+                <span>Media is never uploaded. There is no cloud analysis path.</span>
+              </div>
+            </li>
+            <li>
+              <CheckCircle2 size={15} className="check-list__ok" />
+              <div>
+                <strong>No telemetry or account</strong>
+                <span>The app collects nothing and requires no sign-in.</span>
+              </div>
+            </li>
+            <li>
+              <CheckCircle2 size={15} className="check-list__ok" />
+              <div>
+                <strong>Originals untouched</strong>
+                <span>Source files are opened read-only; exports are new files.</span>
+              </div>
+            </li>
+          </ul>
+          <p className="panel__text panel__text--fine">
+            Network access is only used for explicit model downloads and optional
+            update checks. Logs stay in the app data folder.
+          </p>
+        </Card>
+
+        <Card className="panel">
+          <div className="panel__header">
+            <div className="panel__title">
+              <Info size={18} />
+              <h2>About</h2>
+            </div>
+          </div>
+          <dl className="detail-list">
+            <div>
+              <dt>Version</dt>
+              <dd>{appInfo?.version ?? "0.1.0"} (alpha)</dd>
+            </div>
+            <div>
+              <dt>Tauri</dt>
+              <dd>{appInfo?.tauriVersion ?? "—"}</dd>
+            </div>
+            <div>
+              <dt>Operating system</dt>
+              <dd>
+                {appInfo ? `${appInfo.osName} ${appInfo.osVersion}` : "—"} ·{" "}
+                {appInfo?.arch ?? ""}
+              </dd>
+            </div>
+            <div>
+              <dt>License</dt>
+              <dd>MIT · third-party notices in docs</dd>
+            </div>
+            <div>
+              <dt>IPC protocol</dt>
+              <dd>{appInfo?.protocolVersion ?? "clipforge.ipc/1"}</dd>
+            </div>
+          </dl>
+          <div className="about-note">
+            <MemoryStick size={15} aria-hidden="true" />
+            <span>
+              Built for modest hardware: the required pipeline runs on CPU and
+              never assumes an NVIDIA GPU.
+            </span>
+          </div>
+          <div className="about-note">
+            <Terminal size={15} aria-hidden="true" />
+            <span>
+              No terminal, Python install or environment variables are required
+              for end users. This alpha runs from the development toolchain.
+            </span>
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}

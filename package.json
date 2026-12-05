@@ -1,0 +1,18 @@
+{
+  "name": "clipforge-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first AI video intelligence and automatic clipping desktop application",
+  "license": "MIT",
+  "scripts": {
+    "dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1",
+    "setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-dev.ps1",
+    "build": "npm --prefix apps/desktop run build",
+    "tauri": "npm --prefix apps/desktop run tauri",
+    "typecheck": "npm --prefix apps/desktop run typecheck",
+    "lint": "npm --prefix apps/desktop run lint",
+    "test:rust": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test-rust.ps1",
+    "test:python": "npm --prefix apps/desktop run test:python",
+    "check": "npm run typecheck && npm run lint && npm run test:rust && npm run test:python"
+  }
+}

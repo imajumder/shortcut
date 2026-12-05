@@ -1,0 +1,66 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AppInfo,
+  BackendPing,
+  BackendStatus,
+  CreateProjectInput,
+  Project,
+  SystemCapabilities,
+} from "../types";
+
+/**
+ * The only place the renderer talks to Tauri. Screens and stores call these
+ * functions; they never call `invoke` directly.
+ */
+export const api = {
+  getAppInfo: () => invoke<AppInfo>("get_app_info"),
+
+  getSystemCapabilities: () =>
+    invoke<SystemCapabilities>("get_system_capabilities"),
+
+  getBackendStatus: () => invoke<BackendStatus>("get_backend_status"),
+
+  pingBackend: () => invoke<BackendPing>("ping_backend"),
+
+  listProjects: () => invoke<Project[]>("list_projects"),
+
+  createProject: (input: CreateProjectInput) =>
+    invoke<Project>("create_project", { input }),
+
+  revealProject: (projectId: string) =>
+    invoke<void>("reveal_project", { projectId }),
+
+  revealAppPath: (kind: "projects" | "data" | "logs" | "database") =>
+    invoke<void>("reveal_app_path", { kind }),
+};
+
+export class ApiError extends Error {
+  readonly code: string | null;
+
+  constructor(message: string, code: string | null = null) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+  }
+}
+
+/** Normalise Tauri command failures into a readable, typed error. */
+export function toApiError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+
+  if (typeof error === "string") {
+    return new ApiError(error);
+  }
+
+  if (typeof error === "object" && error !== null) {
+    const record = error as Record<string, unknown>;
+    const message =
+      typeof record.message === "string"
+        ? record.message
+        : "An unexpected error occurred.";
+    const code = typeof record.code === "string" ? record.code : null;
+    return new ApiError(message, code);
+  }
+
+  return new ApiError("An unexpected error occurred.");
+}

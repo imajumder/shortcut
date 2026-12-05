@@ -5,7 +5,8 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 
 pub const ASPECT_RATIOS: &[&str] = &["9:16", "4:5", "1:1", "16:9"];
-pub const CROP_MODES: &[&str] = &["center", "top", "bottom"];
+/// `top`/`bottom` anchor a vertical crop, `left`/`right` a horizontal one.
+pub const CROP_MODES: &[&str] = &["center", "top", "bottom", "left", "right"];
 pub const MAX_SEGMENTS: usize = 50;
 
 /// A clip is a non-destructive edit: it references ranges of a source file and

@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 7 complete)
+Last updated: 2026-12-05 (Milestone 8 complete)
 
 ## Milestones
 
@@ -13,7 +13,7 @@ Last updated: 2026-12-05 (Milestone 7 complete)
 | 5 | Visual intelligence | ✅ Complete | PySceneDetect cut detection, sampled scene frames, scene strip UI |
 | 6 | Highlight intelligence | ✅ Complete | Explainable weighted scoring over speech, audio, wording and scene-cut signals |
 | 7 | Editing engine | ✅ Complete | Non-destructive multi-segment clips, aspect ratio/crop, validated edits |
-| 8 | Rendering | ⬜ Not started | FFmpeg pipeline + export presets |
+| 8 | Rendering | ✅ Complete | Real FFmpeg render of multi-segment clips with progress, cancel and persisted export jobs |
 | 9 | Production packaging | ⬜ Not started | PyInstaller, FFmpeg bundle, NSIS, model manager |
 | 10 | Public release | ⬜ Not started | Docs, CI, release automation, demo assets |
 
@@ -383,6 +383,58 @@ Python 3.14.7.
 - The editor keeps segments as editable seconds with validation on save, so a
   half-typed value never reaches the database.
 
+## Milestone 8 — complete
+
+Implemented:
+
+- [x] One-process FFmpeg render per clip: each segment is trimmed, segments are
+      concatenated, and the result is cropped to the clip aspect ratio (anchored
+      by crop mode) and scaled to 1080p-class output.
+- [x] H.264 via Windows Media Foundation (`h264_mf`) and AAC audio; the export is
+      refused with a clear message if the encoder is unavailable.
+- [x] Real progress parsed from `-progress pipe:1` (`out_time_us`) against the
+      clip's duration; progress is persisted before the UI is notified.
+- [x] In-flight process registry with cancellation that kills FFmpeg; output is
+      written to a `.part` file and renamed only on success.
+- [x] Persisted `export_jobs` lifecycle with single terminal transition, stderr
+      tail stored on failure, and interrupted exports recovered as failed at the
+      next launch.
+- [x] Commands for start/cancel/list/reveal and an Exports panel with a live
+      progress bar, cancel and a folder action; Export button on each clip.
+
+### Verification performed (2026-12-05)
+
+Environment: Windows 11 (build 26300), Node 24.21, Rust 1.98.1 MSVC,
+Python 3.14.7, FFmpeg 8.1 LGPL with `h264_mf`.
+
+- `npm run check` equivalent: typecheck, ESLint, **79 Rust tests**, **45 Python
+  tests** pass; `cargo clippy --all-targets -- -D warnings` is clean.
+- The Rust suite includes a real render test: a two-segment clip is encoded and
+  re-probed as H.264, 1080×1080, ~2 s.
+- Through the running app: a two-segment (6 s + 6 s) clip with aspect 9:16
+  produced `exports/Rendered highlight-….mp4`, probed as **1080×1920, H.264,
+  AAC, 12 s**, with 11 strictly increasing progress updates.
+- A second export was cancelled at 17.4%: the row stayed `cancelled` and no
+  output file was left behind.
+- The Exports panel listed both records and offered the folder action for the
+  completed one.
+- Smoke projects, exports and temp media were removed afterwards; no process
+  remained.
+
+### Decisions and trade-offs
+
+- Rendering always re-encodes: segments are trimmed, concatenated and cropped,
+  so stream copy is impossible. The cost is encode time; `h264_mf` keeps it
+  hardware-accelerated on this machine.
+- The encode target is fixed (H.264/AAC MP4, 8 Mbps) and recorded as
+  `mp4-h264-aac` in `export_jobs`; richer presets arrive with the export UI.
+- Resolution is chosen from the aspect ratio (1080p class). CPU-first machines
+  without `h264_mf` get an explicit refusal, not a silently different codec.
+- Cancellation kills the process and cleans the partial file; the database row
+  is terminal immediately and late worker updates are ignored.
+- Progress is measured output time over clip duration, so it reflects encoded
+  media rather than a timer.
+
 ## Known issues / risks
 
 - FFmpeg is verified on the dev machine but is not yet copied into the Tauri
@@ -422,7 +474,7 @@ Python 3.14.7.
 
 ## Next development steps
 
-1. Start M8 (rendering): build the FFmpeg pipeline that turns a clip's segments
-   into one output file, using `h264_mf` for H.264 with aspect-ratio/crop.
-2. Record the codec and settings actually used per export in `export_jobs`.
-3. Then M9 packaging: bundle the engine, FFmpeg and installer.
+1. Start M9 (production packaging): copy the frozen engine and FFmpeg into the
+   Tauri resources, configure the NSIS installer and add the model manager.
+2. Add subtitle authoring/burn-in on top of the render pipeline.
+3. Then M10: docs, CI, release automation and demo assets.

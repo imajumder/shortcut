@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Clock,
+  Download,
   FileText,
   Film,
   Fingerprint,
@@ -22,6 +23,7 @@ import { useAppStore } from "../stores/appStore";
 import { api, toApiError } from "../services/api";
 import type {
   ClipDetail,
+  ExportRecord,
   HighlightRecord,
   JobRecord,
   MediaFile,
@@ -467,6 +469,13 @@ export function ProjectDetail() {
   );
   const updateClip = useAppStore((state) => state.updateClip);
   const deleteClip = useAppStore((state) => state.deleteClip);
+  const exports = useAppStore((state) => state.exports);
+  const exportsState = useAppStore((state) => state.exportsState);
+  const exportsError = useAppStore((state) => state.exportsError);
+  const startExport = useAppStore((state) => state.startExport);
+  const cancelExport = useAppStore((state) => state.cancelExport);
+  const revealExport = useAppStore((state) => state.revealExport);
+  const applyExportUpdate = useAppStore((state) => state.applyExportUpdate);
   const revealProject = useAppStore((state) => state.revealProject);
   const pushToast = useAppStore((state) => state.pushToast);
 
@@ -480,21 +489,29 @@ export function ProjectDetail() {
   }, [loadTranscriptionStatus]);
 
   // Job updates come from the Rust job manager, which persists every state
-  // change before emitting it. The listener is removed on unmount.
+  // change before emitting it. Export updates follow the same rule.
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let unlistenJobs: (() => void) | undefined;
+    let unlistenExports: (() => void) | undefined;
     let disposed = false;
     void listen<JobRecord>("job://updated", (event) => {
       applyJobUpdate(event.payload);
     }).then((stop) => {
       if (disposed) stop();
-      else unlisten = stop;
+      else unlistenJobs = stop;
+    });
+    void listen<ExportRecord>("export://updated", (event) => {
+      applyExportUpdate(event.payload);
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlistenExports = stop;
     });
     return () => {
       disposed = true;
-      unlisten?.();
+      unlistenJobs?.();
+      unlistenExports?.();
     };
-  }, [applyJobUpdate]);
+  }, [applyJobUpdate, applyExportUpdate]);
 
   const project = projects.find((item) => item.id === activeProjectId) ?? null;
   const selected =
@@ -1151,12 +1168,123 @@ export function ProjectDetail() {
                           <span className="clip-row__tag">{clip.aspectRatio}</span>
                           <Button
                             size="sm"
+                            variant="ghost"
+                            icon={<Download size={13} />}
+                            onClick={() => void startExport(clip.id)}
+                          >
+                            Export
+                          </Button>
+                          <Button
+                            size="sm"
                             onClick={() => void openClip(clip.id)}
                           >
                             Edit
                           </Button>
                         </div>
                       ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Exports</span>
+                      <p>
+                        Rendered MP4 files, written to the project’s exports
+                        folder. Rendering runs locally with FFmpeg and can be
+                        cancelled.
+                      </p>
+                    </div>
+                  </div>
+
+                  {exportsError ? (
+                    <p className="job-status__error">{exportsError}</p>
+                  ) : null}
+
+                  {exportsState === "loading" && exports.length === 0 ? (
+                    <p className="job-panel__hint">Loading exports…</p>
+                  ) : exports.length === 0 ? (
+                    <p className="job-panel__hint">
+                      No exports yet. Use “Export” on a clip.
+                    </p>
+                  ) : (
+                    <div className="clips-list">
+                      {exports.map((item) => {
+                        const clip = clips.find(
+                          (candidate) => candidate.id === item.clipId,
+                        );
+                        const percent = Math.round(item.progress * 100);
+                        return (
+                          <div className="export-row" key={item.id}>
+                            <div className="export-row__main">
+                              <div className="export-row__title">
+                                <strong>{clip?.name ?? "Clip"}</strong>
+                                <span
+                                  className={`job-badge job-badge--${item.status}`}
+                                >
+                                  {item.status === "running"
+                                    ? `Rendering ${percent}%`
+                                    : item.status}
+                                </span>
+                              </div>
+
+                              {item.status === "running" ? (
+                                <div
+                                  className="progress"
+                                  role="progressbar"
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  aria-valuenow={percent}
+                                  aria-label="Export progress"
+                                >
+                                  <div
+                                    className="progress__bar"
+                                    style={{ width: `${percent}%` }}
+                                  />
+                                </div>
+                              ) : null}
+
+                              {item.status === "completed" &&
+                              item.outputPath ? (
+                                <span
+                                  className="export-row__path"
+                                  title={item.outputPath}
+                                >
+                                  {item.outputPath}
+                                </span>
+                              ) : null}
+
+                              {item.status === "failed" &&
+                              item.errorMessage ? (
+                                <span className="job-status__error">
+                                  {item.errorMessage}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {item.status === "running" ? (
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                icon={<Square size={12} />}
+                                onClick={() => void cancelExport(item.id)}
+                              >
+                                Cancel
+                              </Button>
+                            ) : item.status === "completed" ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                icon={<FolderOpen size={14} />}
+                                onClick={() => void revealExport(item.id)}
+                              >
+                                Folder
+                              </Button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

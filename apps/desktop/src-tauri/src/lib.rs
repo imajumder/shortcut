@@ -7,6 +7,7 @@ mod jobs;
 mod media;
 mod paths;
 mod process;
+mod render;
 mod state;
 mod time;
 
@@ -18,6 +19,7 @@ use tauri_plugin_log::{Target, TargetKind};
 use database::Database;
 use paths::AppPaths;
 use process::BackendManager;
+use render::ExportManager;
 use state::AppState;
 
 pub fn run() {
@@ -70,6 +72,13 @@ pub fn run() {
                 Err(error) => log::warn!("Could not recover interrupted jobs: {error}"),
             }
 
+            let exports = ExportManager::new(app.handle().clone(), database.clone());
+            match exports.recover_interrupted() {
+                Ok(0) => {}
+                Ok(count) => log::warn!("Marked {count} interrupted export(s) as failed."),
+                Err(error) => log::warn!("Could not recover interrupted exports: {error}"),
+            }
+
             // Verify the JSONL handshake in the background so a broken engine
             // is surfaced in the logs and status without blocking the window.
             let handshake_backend = Arc::clone(&backend);
@@ -91,6 +100,7 @@ pub fn run() {
                 db: database,
                 backend,
                 jobs,
+                exports,
             });
 
             log::info!("ClipForge AI {} started.", env!("CARGO_PKG_VERSION"));
@@ -122,6 +132,10 @@ pub fn run() {
             commands::clips::get_clip,
             commands::clips::update_clip,
             commands::clips::delete_clip,
+            commands::exports::list_exports,
+            commands::exports::start_export,
+            commands::exports::cancel_export,
+            commands::exports::reveal_export,
         ]);
 
     let app = builder

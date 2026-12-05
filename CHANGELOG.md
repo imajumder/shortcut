@@ -22,6 +22,8 @@ versions follow Semantic Versioning.
   audio, wording and scene-cut signals with per-signal breakdowns and reasons.
 - Milestone 7 editing engine: non-destructive multi-segment clips with validated
   fields, aspect ratio/crop settings, and a clip editor UI.
+- Milestone 8 rendering: real FFmpeg export of multi-segment clips with
+  aspect-ratio crop, live progress, cancellation and persisted export records.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -79,13 +81,19 @@ versions follow Semantic Versioning.
 - Real clip editing through the UI: a clip grew from 1 to 2 segments (0:05 →
   0:15), persisted, then was deleted through the modal with the project count
   returning to 0. Invalid ranges and out-of-bounds segments were rejected.
+- Real export through the app: a two-segment clip rendered to a 1080×1920
+  H.264/AAC MP4 of exactly 12 s with increasing progress; a second export was
+  cancelled mid-render and left no output file.
 
 ### Known limitations
 
 - Media import, playback, jobs, transcription, scene detection, highlight
-  scoring and clip editing are implemented (Milestones 2–7). Rendering/export is
-  not (Milestone 8). The UI does not pretend otherwise.
-- Clips cannot be rendered yet; they are stored edits only.
+  scoring, clip editing and rendering are implemented (Milestones 2–8).
+  Subtitles and installer packaging are not (Milestones 9–10). The UI does not
+  pretend otherwise.
+- Export requires an FFmpeg build with `h264_mf`; machines without it get an
+  explicit refusal.
+- There is one fixed export preset (H.264/AAC MP4, 8 Mbps, 1080p class).
 - Highlight scoring is deterministic heuristics over real signals, not a
   semantic model; there is no embedding-based relevance yet.
 - Scene thumbnails are capped at 200 per run and are approximate midpoint frames.

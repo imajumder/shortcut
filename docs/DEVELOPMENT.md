@@ -144,6 +144,17 @@ writes only database rows, and deleting it removes the rows and nothing on disk.
 Segments may overlap or repeat on purpose; the clip duration is their sum.
 Rendering a clip into a file is Milestone 8.
 
+## Rendering
+
+Exporting a clip runs one FFmpeg process: every segment is trimmed with
+`trim`/`atrim`, the segments are concatenated, and the result is cropped to the
+clip's aspect ratio and scaled to 1080p class. H.264 uses Windows Media
+Foundation (`h264_mf`) with AAC audio. Progress is parsed from
+`-progress pipe:1` and measured against the clip duration, then persisted before
+the UI is notified. Cancelling kills FFmpeg; the output is a `.part` file that
+is only renamed on success, so a failed export never leaves a playable-looking
+partial file.
+
 ## Frozen engine sidecar
 
 `npm run build:engine` produces

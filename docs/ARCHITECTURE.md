@@ -114,6 +114,7 @@ Rules:
 | `database/scenes.rs` | Scene rows and per-run thumbnail reference swapping |
 | `database/highlights.rs` | Explainable highlight candidates with score JSON |
 | `database/clips.rs` | Non-destructive clips, segments and edit validation |
+| `render/` | FFmpeg clip rendering, progress parsing, cancellation |
 | `process/` | Python lifecycle, JSONL encoder/decoder, pending requests |
 | `filesystem/` | Atomic writes, filename sanitisation, project tree |
 | `capabilities.rs` | CPU/RAM/disk/GPU probe (sysinfo + DXGI) |

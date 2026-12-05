@@ -7,6 +7,7 @@ import type {
   ClipOptions,
   ClipSummary,
   CreateProjectInput,
+  ExportRecord,
   HighlightRecord,
   JobRecord,
   MediaFile,
@@ -68,6 +69,10 @@ interface AppStore {
   clipsError: string | null;
   clipOptions: ClipOptions | null;
 
+  exports: ExportRecord[];
+  exportsState: LoadState;
+  exportsError: string | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -101,6 +106,11 @@ interface AppStore {
   createClipFromHighlight: (highlight: HighlightRecord) => Promise<ClipDetail | null>;
   updateClip: (clipId: string, input: UpdateClipInput) => Promise<ClipDetail | null>;
   deleteClip: (clipId: string) => Promise<boolean>;
+  loadExports: (projectId?: string) => Promise<void>;
+  startExport: (clipId: string) => Promise<void>;
+  cancelExport: (exportId: string) => Promise<void>;
+  revealExport: (exportId: string) => Promise<void>;
+  applyExportUpdate: (record: ExportRecord) => void;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -159,6 +169,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   clipsState: "idle",
   clipsError: null,
   clipOptions: null,
+
+  exports: [],
+  exportsState: "idle",
+  exportsError: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -266,12 +280,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
       clips: [],
       clipsState: "idle",
       clipsError: null,
+      exports: [],
+      exportsState: "idle",
+      exportsError: null,
     });
     await Promise.all([
       get().loadMedia(projectId),
       get().loadJobs(projectId),
       get().loadClips(projectId),
       get().loadClipOptions(),
+      get().loadExports(projectId),
     ]);
   },
 
@@ -296,6 +314,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       clips: [],
       clipsState: "idle",
       clipsError: null,
+      exports: [],
+      exportsState: "idle",
+      exportsError: null,
     }),
 
   loadMedia: async (projectId) => {
@@ -603,6 +624,66 @@ export const useAppStore = create<AppStore>((set, get) => ({
       return false;
     }
   },
+
+  loadExports: async (projectId) => {
+    const id = projectId ?? get().activeProjectId;
+    if (!id) return;
+
+    set({ exportsState: "loading", exportsError: null });
+    try {
+      const exports = await api.listExports(id);
+      if (get().activeProjectId !== id) return;
+      set({ exports, exportsState: "ready" });
+    } catch (error) {
+      if (get().activeProjectId !== id) return;
+      set({ exportsState: "error", exportsError: toApiError(error).message });
+    }
+  },
+
+  startExport: async (clipId) => {
+    try {
+      const record = await api.startExport(clipId);
+      get().applyExportUpdate(record);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not start the export",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  cancelExport: async (exportId) => {
+    try {
+      const record = await api.cancelExport(exportId);
+      get().applyExportUpdate(record);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not cancel the export",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  revealExport: async (exportId) => {
+    try {
+      await api.revealExport(exportId);
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not open the export folder",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  applyExportUpdate: (record) =>
+    set((state) => ({
+      exports: [record, ...state.exports.filter((item) => item.id !== record.id)],
+      exportsState: "ready",
+      exportsError: null,
+    })),
 
   loadTranscript: async (mediaId) => {
     set({

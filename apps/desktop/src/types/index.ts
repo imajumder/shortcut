@@ -243,6 +243,22 @@ export interface UpdateClipInput {
   segments: Array<{ startMs: number; endMs: number }>;
 }
 
+export type ExportStatus = "running" | "completed" | "failed" | "cancelled";
+
+export interface ExportRecord {
+  id: string;
+  projectId: string;
+  clipId: string;
+  preset: string;
+  outputPath: string | null;
+  status: ExportStatus;
+  progress: number;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+}
+
 export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";

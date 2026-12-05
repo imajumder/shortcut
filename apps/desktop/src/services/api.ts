@@ -8,6 +8,7 @@ import type {
   ClipSummary,
   CreateClipInput,
   CreateProjectInput,
+  ExportRecord,
   HighlightRecord,
   JobRecord,
   MediaCapabilities,
@@ -92,6 +93,18 @@ export const api = {
 
   deleteClip: (clipId: string) =>
     invoke<boolean>("delete_clip", { clipId }),
+
+  listExports: (projectId: string) =>
+    invoke<ExportRecord[]>("list_exports", { projectId }),
+
+  startExport: (clipId: string) =>
+    invoke<ExportRecord>("start_export", { clipId }),
+
+  cancelExport: (exportId: string) =>
+    invoke<ExportRecord>("cancel_export", { exportId }),
+
+  revealExport: (exportId: string) =>
+    invoke<void>("reveal_export", { exportId }),
 };
 
 export class ApiError extends Error {

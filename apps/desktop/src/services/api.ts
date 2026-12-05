@@ -9,6 +9,8 @@ import type {
   MediaFile,
   Project,
   SystemCapabilities,
+  TranscriptRecord,
+  TranscriptionStatus,
 } from "../types";
 
 /**
@@ -56,6 +58,12 @@ export const api = {
 
   cancelJob: (jobId: string) =>
     invoke<JobRecord>("cancel_job", { jobId }),
+
+  getTranscriptionStatus: () =>
+    invoke<TranscriptionStatus>("get_transcription_status"),
+
+  getTranscript: (mediaId: string) =>
+    invoke<TranscriptRecord | null>("get_transcript", { mediaId }),
 };
 
 export class ApiError extends Error {

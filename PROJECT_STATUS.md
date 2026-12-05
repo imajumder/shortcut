@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 3 complete)
+Last updated: 2026-12-05 (Milestone 4 complete)
 
 ## Milestones
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-05 (Milestone 3 complete)
 | 1 | Application foundation | ✅ Complete | Shell, DB, project management, IPC and dashboard verified on Windows 11 |
 | 2 | Media engine | ✅ Complete | FFmpeg pin/fetch, FFprobe metadata, thumbnails, playback, removal verified with real media |
 | 3 | Python backend integration | ✅ Complete | Concurrent job manager with progress/cancel events, persisted jobs, crash recovery, frozen sidecar |
-| 4 | Transcription + audio | ⬜ Not started | Requires Python 3.12 toolchain and model downloader |
+| 4 | Transcription + audio | ✅ Complete | FFmpeg audio extraction, faster-whisper transcription, timestamped segments, stored transcripts |
 | 5 | Visual intelligence | ⬜ Not started | PySceneDetect + frame sampling |
 | 6 | Highlight intelligence | ⬜ Not started | Segmentation, scoring, explanations |
 | 7 | Editing engine | ⬜ Not started | Gated on M2 timestamp/media stability |
@@ -191,6 +191,52 @@ Python 3.14.7, no CUDA device.
 - Tauri event names cannot contain dots, so protocol `job.*` events are forwarded
   as `job/*`; the persisted `job://updated` record is what the UI consumes.
 
+## Milestone 4 — complete
+
+Implemented:
+
+- [x] `transcribe` job: FFmpeg extracts canonical mono 16 kHz PCM WAV into the
+      project's `analysis/audio`, then faster-whisper (CPU, int8, VAD) runs on the
+      decoded float32 array. Progress is the last segment end over the duration.
+- [x] Transcripts and ordered timestamped segments persisted in SQLite (one per
+      media file, replaced atomically), with a real confidence score derived
+      from the model's average log probability.
+- [x] Rust pipeline: job plan per type, audio extraction with a duration-based
+      timeout, structured-result persistence before a job is marked completed.
+- [x] Project workspace transcript panel: availability notice when no model is
+      installed, transcribe/cancel controls, progress, and click-to-seek segments.
+- [x] Model status command reporting the installed Whisper model truthfully.
+
+### Verification performed (2026-12-05)
+
+Environment: Windows 11 (build 26300), Node 24.21, Rust 1.98.1 MSVC,
+Python 3.14.7, no CUDA device, Whisper `tiny` model installed locally.
+
+- `npm run check` equivalent: typecheck, ESLint, **63 Rust tests**, **32 Python
+  tests** pass; `cargo clippy --all-targets -- -D warnings` is clean.
+- Real end-to-end transcription through the running app of synthesized speech:
+  language `en`, two ordered segments, and text matching the spoken content
+  ("Welcome to clip forge… transcribe these words accurately"). Stages observed:
+  extracting audio → loading model → transcribing → done, ending at 100%.
+- Cancellation during a running transcription stuck at `cancelled`.
+- After an app restart the transcript and both job records were still present.
+- Smoke project, rows and temp media were removed afterwards; no orphaned
+  process remained.
+
+### Decisions and trade-offs
+
+- Audio decoding uses the standard-library `wave` module and numpy instead of
+  faster-whisper's PyAV path, which is broken with PyAV 19. This also removes a
+  container-demuxer dependency from our own pipeline.
+- Native ML libraries are imported on the protocol thread (`JobDefinition.prepare`)
+  before the worker starts. A worker importing numpy while the main thread was
+  blocked on stdin deadlocked on Windows; this was reproduced and is covered by
+  tests.
+- The `tiny` model is the only wired model for now. It is small and fast on CPU;
+  larger models and user-selectable downloads belong to the model manager (M9).
+- A transcript is saved before the job is marked completed. If saving fails the
+  job is reported failed rather than completed without data.
+
 ## Known issues / risks
 
 - FFmpeg is verified on the dev machine but is not yet copied into the Tauri
@@ -201,9 +247,11 @@ Python 3.14.7, no CUDA device.
   is a later milestone.
 - Import blocks a worker thread while FFprobe/thumbnail run; a single huge or
   unreachable file can occupy that worker for up to the 60 s/120 s timeouts.
-- Dev machine has Python **3.14**; the frozen sidecar builds and runs there, but
-  faster-whisper/CTranslate2/PyAV ML wheels are not guaranteed. Pin 3.12 before
-  the M4 model work.
+- Dev machine has Python **3.14**; the full ML stack (faster-whisper,
+  CTranslate2, onnxruntime) installs and runs there, but the release still pins
+  Python 3.12.
+- Only the Whisper `tiny` model is wired; there is no in-app model download yet,
+  so transcription is unavailable on a machine without a pre-installed model.
 - The frozen engine is built but not yet wired into the Tauri release bundle or
   NSIS installer; release resolution already looks for `clipforge-engine.exe`
   beside the app or in resources (M9).
@@ -223,9 +271,8 @@ Python 3.14.7, no CUDA device.
 
 ## Next development steps
 
-1. Start M4: audio extraction/waveform analysis and speech transcription on
-   Python 3.12 with the model downloader (checksum-verified, license shown).
-2. Store transcripts and timestamped segments in the existing schema and show
-   them only when a real model produced them.
-3. Keep the job framework as the only execution path for analysis; add stages
-   as real Python handlers, never as fake progress.
+1. Start M5: scene detection and frame sampling with PySceneDetect, storing real
+   scene boundaries and thumbnails.
+2. Then M6: transcript/audio/visual signal fusion with explainable scoring.
+3. Build the model manager (checksum-verified downloads, license display) before
+   offering larger Whisper models or extra model families.

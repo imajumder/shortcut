@@ -104,6 +104,19 @@ Analysis work runs through the job engine rather than blocking the protocol loop
 Jobs left `queued`/`running` by a crash are marked failed on the next launch.
 Only job types with a real Python handler are offered in the UI.
 
+### Transcription
+
+`transcribe` first asks FFmpeg for mono 16 kHz PCM WAV in the project's
+`analysis/audio`, then runs faster-whisper on the decoded samples (CPU, int8,
+VAD). The Rust core stores the returned segments in `transcripts` and
+`transcript_segments` before marking the job completed. The model lives under
+`%LOCALAPPDATA%\ClipForgeAI\models\whisper\<name>`; if it is missing, the UI
+disables transcription and explains why.
+
+Native ML libraries are imported on the protocol thread before a worker starts.
+Importing them inside a worker while the main thread blocks on stdin can deadlock
+on Windows, so job definitions may carry a `prepare` hook.
+
 ## Frozen engine sidecar
 
 `npm run build:engine` produces

@@ -1,7 +1,9 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
@@ -10,22 +12,69 @@ use crate::database::jobs::{
     self as job_store, JobRecord, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_FAILED, STATUS_QUEUED,
     STATUS_RUNNING,
 };
-use crate::database::Database;
+use crate::database::{transcripts, Database};
 use crate::error::{AppError, AppResult};
+use crate::media::audio;
+use crate::media::ToolPaths;
+use crate::paths::AppPaths;
 use crate::process::BackendManager;
 use crate::time::now_rfc3339;
 
 /// Job types the engine can actually run today. New analysis stages must be
 /// registered here and implemented in Python before the UI may offer them.
 pub const MEDIA_FINGERPRINT: &str = "media_fingerprint";
+pub const TRANSCRIBE: &str = "transcribe";
 
-const SUPPORTED_TYPES: &[&str] = &[MEDIA_FINGERPRINT];
+const SUPPORTED_TYPES: &[&str] = &[MEDIA_FINGERPRINT, TRANSCRIBE];
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(20);
 const UPDATED_EVENT: &str = "job://updated";
+/// The only Whisper model size wired for Milestone 4. The model manager (M9)
+/// will make this a user choice with verified downloads.
+const WHISPER_MODEL: &str = "tiny";
 
 fn is_terminal(status: &str) -> bool {
     matches!(status, STATUS_COMPLETED | STATUS_FAILED | STATUS_CANCELLED)
+}
+
+/// What the worker must do before the engine can start the job.
+enum JobPlan {
+    Direct {
+        params: Value,
+    },
+    Transcribe {
+        source: PathBuf,
+        audio: PathBuf,
+        model: PathBuf,
+        duration_ms: Option<i64>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptionStatus {
+    pub available: bool,
+    pub model_name: String,
+    pub model_path: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptionResult {
+    language: Option<String>,
+    model_name: String,
+    text: String,
+    segments: Vec<TranscriptionSegment>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptionSegment {
+    start_ms: i64,
+    end_ms: i64,
+    text: String,
+    confidence: Option<f64>,
 }
 
 /// Bridges the Python job runner to SQLite and the UI. Every state change is
@@ -35,16 +84,23 @@ pub struct JobManager {
     app: AppHandle,
     db: Database,
     backend: Arc<BackendManager>,
+    paths: AppPaths,
     /// Jobs the user cancelled while their start request was still in flight.
     pending_cancel: Mutex<HashSet<String>>,
 }
 
 impl JobManager {
-    pub fn new(app: AppHandle, db: Database, backend: Arc<BackendManager>) -> Arc<Self> {
+    pub fn new(
+        app: AppHandle,
+        db: Database,
+        backend: Arc<BackendManager>,
+        paths: AppPaths,
+    ) -> Arc<Self> {
         Arc::new(Self {
             app,
             db,
             backend,
+            paths,
             pending_cancel: Mutex::new(HashSet::new()),
         })
     }
@@ -72,6 +128,32 @@ impl JobManager {
             .with_connection(|connection| job_store::list_by_project(connection, project_id))
     }
 
+    pub fn transcription_status(&self) -> TranscriptionStatus {
+        let directory = self.whisper_model_dir();
+        if directory.join("model.bin").is_file() {
+            TranscriptionStatus {
+                available: true,
+                model_name: WHISPER_MODEL.to_string(),
+                model_path: Some(directory.to_string_lossy().into_owned()),
+                reason: None,
+            }
+        } else {
+            TranscriptionStatus {
+                available: false,
+                model_name: WHISPER_MODEL.to_string(),
+                model_path: None,
+                reason: Some(
+                    "No speech model is installed. Model downloads arrive with the model manager in a later update."
+                        .to_string(),
+                ),
+            }
+        }
+    }
+
+    fn whisper_model_dir(&self) -> PathBuf {
+        self.paths.models_dir.join("whisper").join(WHISPER_MODEL)
+    }
+
     pub fn start_job(
         self: &Arc<Self>,
         project_id: &str,
@@ -92,6 +174,36 @@ impl JobManager {
                 "The media file does not belong to this project.",
             ));
         }
+
+        let plan = match job_type {
+            MEDIA_FINGERPRINT => JobPlan::Direct {
+                params: json!({ "path": media.path }),
+            },
+            TRANSCRIBE => {
+                let model = self.whisper_model_dir();
+                if !model.join("model.bin").is_file() {
+                    return Err(AppError::not_found(
+                        self.transcription_status()
+                            .reason
+                            .unwrap_or_else(|| "No speech model is installed.".to_string()),
+                    ));
+                }
+                let project_directory = self.db.with_connection(|connection| {
+                    crate::database::projects::directory(connection, project_id)
+                })?;
+                let audio = PathBuf::from(project_directory)
+                    .join("analysis")
+                    .join("audio")
+                    .join(format!("{}.wav", media.id));
+                JobPlan::Transcribe {
+                    source: PathBuf::from(&media.path),
+                    audio,
+                    model,
+                    duration_ms: media.duration_ms,
+                }
+            }
+            _ => unreachable!("supported job types are matched above"),
+        };
 
         let now = now_rfc3339();
         let record = JobRecord {
@@ -117,28 +229,16 @@ impl JobManager {
         let manager = Arc::clone(self);
         let job_id = record.id.clone();
         let job_type = job_type.to_string();
-        let path = media.path;
         let spawn = std::thread::Builder::new()
             .name(format!(
                 "clipforge-job-{}",
                 &record.id[..8.min(record.id.len())]
             ))
-            .spawn(move || manager.run_job(job_id, job_type, path));
+            .spawn(move || manager.run_job(job_id, job_type, plan));
 
         if let Err(error) = spawn {
-            let now = now_rfc3339();
             let message = format!("Could not start the job worker: {error}");
-            let _ = self.db.with_connection(|connection| {
-                job_store::finish(
-                    connection,
-                    &record.id,
-                    STATUS_FAILED,
-                    None,
-                    Some(&message),
-                    &now,
-                )
-            });
-            self.emit_by_id(&record.id);
+            self.fail_job(&record.id, &message);
             return Err(AppError::internal(message));
         }
 
@@ -219,7 +319,7 @@ impl JobManager {
             .with_connection(|connection| job_store::require(connection, job_id))
     }
 
-    fn run_job(self: Arc<Self>, job_id: String, job_type: String, path: String) {
+    fn run_job(self: Arc<Self>, job_id: String, job_type: String, plan: JobPlan) {
         // A queued job may already be cancelled before this worker runs.
         let queued = self
             .db
@@ -233,31 +333,63 @@ impl JobManager {
             return;
         }
 
+        let params = match plan {
+            JobPlan::Direct { params } => params,
+            JobPlan::Transcribe {
+                source,
+                audio,
+                model,
+                duration_ms,
+            } => {
+                let now = now_rfc3339();
+                let staged = self
+                    .db
+                    .with_connection(|connection| {
+                        job_store::set_stage(connection, &job_id, "extracting audio", &now)
+                    })
+                    .unwrap_or(false);
+                if staged {
+                    self.emit_by_id(&job_id);
+                }
+
+                let extraction = (|| -> AppResult<Value> {
+                    let tools = ToolPaths::resolve(&self.app)?;
+                    audio::extract_mono_wav(
+                        &tools,
+                        &source,
+                        &audio,
+                        audio::extraction_timeout(duration_ms),
+                    )?;
+                    Ok(json!({
+                        "audioPath": audio,
+                        "modelPath": model,
+                        "language": null,
+                    }))
+                })();
+
+                match extraction {
+                    Ok(params) => params,
+                    Err(error) => {
+                        self.fail_job(&job_id, &error.to_string());
+                        return;
+                    }
+                }
+            }
+        };
+
         let started = self.backend.request(
             "job.start",
             json!({
                 "jobId": job_id,
                 "jobType": job_type,
-                "params": { "path": path },
+                "params": params,
             }),
             START_TIMEOUT,
         );
 
         if let Err(error) = started {
-            let now = now_rfc3339();
-            let message = error.to_string();
-            let _ = self.db.with_connection(|connection| {
-                job_store::finish(
-                    connection,
-                    &job_id,
-                    STATUS_FAILED,
-                    None,
-                    Some(&message),
-                    &now,
-                )
-            });
+            self.fail_job(&job_id, &error.to_string());
             self.clear_pending_cancel(&job_id);
-            self.emit_by_id(&job_id);
             return;
         }
 
@@ -297,62 +429,142 @@ impl JobManager {
         }
     }
 
+    fn fail_job(&self, job_id: &str, message: &str) {
+        let now = now_rfc3339();
+        let _ = self.db.with_connection(|connection| {
+            job_store::finish(connection, job_id, STATUS_FAILED, None, Some(message), &now)
+        });
+        self.emit_by_id(job_id);
+    }
+
     fn handle_engine_event(&self, event: &str, job_id: Option<&str>, data: &Value) {
         let Some(job_id) = job_id else {
             return;
         };
         let now = now_rfc3339();
 
-        let updated = self.db.with_connection(|connection| -> AppResult<()> {
-            match event {
-                "job.started" => {
-                    job_store::mark_running(connection, job_id, &now)?;
+        if event == "job.completed" {
+            self.handle_completed(job_id, data, &now);
+        } else {
+            let updated = self.db.with_connection(|connection| -> AppResult<()> {
+                match event {
+                    "job.started" => {
+                        job_store::mark_running(connection, job_id, &now)?;
+                    }
+                    "job.progress" => {
+                        let progress = data.get("progress").and_then(Value::as_f64).unwrap_or(0.0);
+                        let stage = data.get("stage").and_then(Value::as_str);
+                        job_store::update_progress(connection, job_id, progress, stage, &now)?;
+                    }
+                    "job.failed" => {
+                        let message = data
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("The job failed.");
+                        job_store::finish(
+                            connection,
+                            job_id,
+                            STATUS_FAILED,
+                            None,
+                            Some(message),
+                            &now,
+                        )?;
+                    }
+                    "job.cancelled" => {
+                        job_store::finish(connection, job_id, STATUS_CANCELLED, None, None, &now)?;
+                    }
+                    _ => {}
                 }
-                "job.progress" => {
-                    let progress = data.get("progress").and_then(Value::as_f64).unwrap_or(0.0);
-                    let stage = data.get("stage").and_then(Value::as_str);
-                    job_store::update_progress(connection, job_id, progress, stage, &now)?;
-                }
-                "job.completed" => {
-                    let result = data.get("result").map(Value::to_string);
-                    job_store::finish(
-                        connection,
-                        job_id,
-                        STATUS_COMPLETED,
-                        result.as_deref(),
-                        None,
-                        &now,
-                    )?;
-                }
-                "job.failed" => {
-                    let message = data
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("The job failed.");
-                    job_store::finish(
-                        connection,
-                        job_id,
-                        STATUS_FAILED,
-                        None,
-                        Some(message),
-                        &now,
-                    )?;
-                }
-                "job.cancelled" => {
-                    job_store::finish(connection, job_id, STATUS_CANCELLED, None, None, &now)?;
-                }
-                _ => {}
-            }
-            Ok(())
-        });
+                Ok(())
+            });
 
-        if let Err(error) = updated {
-            log::warn!("Could not persist engine event {event} for job {job_id}: {error}");
+            if let Err(error) = updated {
+                log::warn!("Could not persist engine event {event} for job {job_id}: {error}");
+            }
         }
+
         if is_terminal_event(event) {
             self.clear_pending_cancel(job_id);
         }
         self.emit_by_id(job_id);
+    }
+
+    /// Persist structured results (transcripts) before marking the job done.
+    /// If saving fails the job is reported failed instead of completed.
+    fn handle_completed(&self, job_id: &str, data: &Value, now: &str) {
+        let result_json = data.get("result").map(Value::to_string);
+
+        let outcome = self.db.with_connection(|connection| -> AppResult<()> {
+            let job = job_store::require(connection, job_id)?;
+
+            if job.job_type == TRANSCRIBE {
+                let media_id = job.media_id.as_deref().ok_or_else(|| {
+                    AppError::internal("The transcription job has no media file.")
+                })?;
+                let result = data.get("result").ok_or_else(|| {
+                    AppError::internal("The engine returned no transcription result.")
+                })?;
+                let parsed: TranscriptionResult =
+                    serde_json::from_value(result.clone()).map_err(|error| {
+                        AppError::validation(format!(
+                            "The engine returned an invalid transcript: {error}"
+                        ))
+                    })?;
+
+                let segments = parsed
+                    .segments
+                    .iter()
+                    .map(|segment| {
+                        if segment.start_ms < 0 || segment.end_ms < segment.start_ms {
+                            return Err(AppError::validation(
+                                "The engine returned an invalid transcript segment.",
+                            ));
+                        }
+                        let confidence = segment
+                            .confidence
+                            .filter(|value| (0.0..=1.0).contains(value));
+                        Ok((
+                            segment.start_ms,
+                            segment.end_ms,
+                            segment.text.clone(),
+                            confidence,
+                        ))
+                    })
+                    .collect::<AppResult<Vec<_>>>()?;
+
+                let transcript_id = Uuid::new_v4().to_string();
+                transcripts::replace_for_media(
+                    connection,
+                    &transcripts::NewTranscript {
+                        id: &transcript_id,
+                        project_id: &job.project_id,
+                        media_id,
+                        language: parsed.language.as_deref(),
+                        model_name: &parsed.model_name,
+                        text: &parsed.text,
+                        segments: &segments,
+                        now,
+                    },
+                )?;
+            }
+
+            job_store::finish(
+                connection,
+                job_id,
+                STATUS_COMPLETED,
+                result_json.as_deref(),
+                None,
+                now,
+            )?;
+            Ok(())
+        });
+
+        if let Err(error) = outcome {
+            let message = format!("The job finished but its result could not be saved: {error}");
+            let _ = self.db.with_connection(|connection| {
+                job_store::finish(connection, job_id, STATUS_FAILED, None, Some(&message), now)
+            });
+        }
     }
 
     fn emit_by_id(&self, job_id: &str) {
@@ -407,6 +619,6 @@ mod tests {
 
     #[test]
     fn every_supported_type_is_exposed() {
-        assert_eq!(SUPPORTED_TYPES, &[MEDIA_FINGERPRINT]);
+        assert_eq!(SUPPORTED_TYPES, &[MEDIA_FINGERPRINT, TRANSCRIBE]);
     }
 }

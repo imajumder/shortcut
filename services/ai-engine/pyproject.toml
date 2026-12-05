@@ -12,6 +12,8 @@ license = "MIT"
 authors = [{ name = "ClipForge AI contributors" }]
 dependencies = [
     "pydantic>=2.9,<3",
+    # Local speech recognition (CPU). Pulls CTranslate2, onnxruntime and numpy.
+    "faster-whisper>=1.2,<2",
 ]
 
 [project.optional-dependencies]

@@ -170,12 +170,11 @@ api/            request dispatch (method registry)
 core/           logging, capabilities, config
 protocol/       envelope models + validation
 transcription/  faster-whisper adapter (M4)
-audio/          VAD, RMS, silence, features (M4)
 vision/         PySceneDetect, frame sampling, quality (M5)
 highlights/     segmentation + candidates (M6)
 scoring/        explainable weighted scoring (M6)
 embeddings/     semantic similarity (M6)
-jobs/           worker pool, progress events, cancellation (M3)
+jobs/           worker pool, progress events, cancellation (M3/M4)
 models/         model registry + checksum downloader (M9)
 rendering/      render plan generation (M8)
 utils/          time, files
@@ -248,7 +247,7 @@ with an actionable error if it is missing.
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| Python 3.14 lacks wheels for ML stack | Dev machine cannot run M4+ | Pin 3.12 for the AI engine; install a local 3.12 toolchain before M3; keep protocol layer stdlib-compatible |
+| Python 3.14 lacks wheels for ML stack | Dev machine cannot run M4+ | Verification on 3.14 passed for the M4 stack; the release still builds on 3.12 |
 | PyInstaller + faster-whisper/ctranslate2 bundling | Installer bloat, missing DLLs | Build a spike in M3, test on a clean VM, prefer one-folder mode |
 | CPU-only transcription speed | Poor UX on long videos | Model size selection, VAD-trimmed audio, caching, honest ETA from measured throughput |
 | FFmpeg licensing | Distribution/legal | LGPL build, no GPL filters by default, third-party notices + source offer |

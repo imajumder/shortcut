@@ -9,6 +9,8 @@ import type {
   Project,
   SystemCapabilities,
   ToastMessage,
+  TranscriptRecord,
+  TranscriptionStatus,
   View,
 } from "../types";
 
@@ -39,6 +41,12 @@ interface AppStore {
   jobsState: LoadState;
   jobsError: string | null;
 
+  transcriptionStatus: TranscriptionStatus | null;
+  transcript: TranscriptRecord | null;
+  transcriptForId: string | null;
+  transcriptState: LoadState;
+  transcriptError: string | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -63,6 +71,8 @@ interface AppStore {
   startJob: (mediaId: string, jobType: string) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
   applyJobUpdate: (job: JobRecord) => void;
+  loadTranscriptionStatus: () => Promise<void>;
+  loadTranscript: (mediaId: string) => Promise<void>;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -100,6 +110,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
   jobs: [],
   jobsState: "idle",
   jobsError: null,
+
+  transcriptionStatus: null,
+  transcript: null,
+  transcriptForId: null,
+  transcriptState: "idle",
+  transcriptError: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -331,12 +347,58 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
-  applyJobUpdate: (job) =>
+  applyJobUpdate: (job) => {
     set((state) => ({
       jobs: [job, ...state.jobs.filter((item) => item.id !== job.id)],
       jobsState: "ready",
       jobsError: null,
-    })),
+    }));
+    // A finished transcription is persisted by Rust before this event, so
+    // reloading here always reads the saved transcript.
+    if (
+      job.status === "completed" &&
+      job.jobType === "transcribe" &&
+      job.mediaId
+    ) {
+      void get().loadTranscript(job.mediaId);
+    }
+  },
+
+  loadTranscriptionStatus: async () => {
+    try {
+      const transcriptionStatus = await api.getTranscriptionStatus();
+      set({ transcriptionStatus });
+    } catch (error) {
+      set({
+        transcriptionStatus: {
+          available: false,
+          modelName: "tiny",
+          modelPath: null,
+          reason: toApiError(error).message,
+        },
+      });
+    }
+  },
+
+  loadTranscript: async (mediaId) => {
+    set({
+      transcriptForId: mediaId,
+      transcript: null,
+      transcriptState: "loading",
+      transcriptError: null,
+    });
+    try {
+      const transcript = await api.getTranscript(mediaId);
+      if (get().transcriptForId !== mediaId) return;
+      set({ transcript, transcriptState: "ready" });
+    } catch (error) {
+      if (get().transcriptForId !== mediaId) return;
+      set({
+        transcriptState: "error",
+        transcriptError: toApiError(error).message,
+      });
+    }
+  },
 
   revealProject: async (projectId) => {
     try {

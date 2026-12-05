@@ -85,7 +85,6 @@ OpenCV note: `opencv-python` wheels bundle an FFmpeg build. Use OpenCV for
 frame analysis only. All encoding/muxing goes through our audited FFmpeg binary.
 
 ## 4. AI models — download, don't bundle
-
 Model weights are large and separately licensed. The installer does not contain
 them. The model manager (M9) displays and stores a license + checksum per model.
 
@@ -139,8 +138,13 @@ Before publishing `v0.1.0`:
 
 - Python 3.14 is installed on the dev machine. PyInstaller 6.22.3 successfully
   froze and ran the engine there (verified with a real `ping`/`shutdown` pipe in
-  Milestone 3), but the ML stack is not yet validated against it. The engine will
-  still target **Python 3.12** for the ML packaging work.
+  Milestone 3), and the Milestone 4 ML stack (faster-whisper 1.2.1, CTranslate2
+  4.9.2, onnxruntime, numpy 2.5.5) installs and transcribes there too. The engine
+  still targets **Python 3.12** for the packaged release.
+- faster-whisper 1.2.1 calls PyAV's container opener with a `metadata_errors`
+  argument that PyAV 19 removed. ClipForge never uses that path: FFmpeg extracts
+  the audio and faster-whisper receives a float32 array. If a future dependency
+  needs faster-whisper's own file decoding, PyAV must be pinned below 19.
 - FFmpeg is pinned and verified for development in `services/media-tools/ffmpeg`
   but is not yet copied into the Tauri resource bundle. Milestone 9 must ship the
   folder plus its license/source offer; the installer must fail the build if the

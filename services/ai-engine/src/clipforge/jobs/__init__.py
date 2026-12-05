@@ -21,6 +21,17 @@ logger = logging.getLogger(__name__)
 
 EventEmitter = Callable[[str, str, dict[str, Any]], None]
 JobHandler = Callable[["JobContext", dict[str, Any]], dict[str, Any]]
+PrepareHook = Callable[[], None]
+
+
+@dataclass(frozen=True)
+class JobDefinition:
+    run: JobHandler
+    # Runs on the protocol thread before the worker starts. Importing native
+    # ML extensions (numpy, onnxruntime, ctranslate2) from a worker while the
+    # main thread is blocked reading stdin can deadlock on Windows; preparing
+    # them here avoids that.
+    prepare: PrepareHook | None = None
 
 # Minimum fraction change and time between progress frames. Keeps stdout small
 # without hiding real movement.
@@ -93,20 +104,32 @@ class JobManager:
         self._running: dict[str, threading.Event] = {}
         self._futures: dict[str, Future[None]] = {}
         self._closed = False
-        self._registry: dict[str, JobHandler] = dict(registry or {})
+        self._registry: dict[str, JobDefinition] = {
+            job_type: definition
+            if isinstance(definition, JobDefinition)
+            else JobDefinition(run=definition)
+            for job_type, definition in (registry or {}).items()
+        }
 
-    def register(self, job_type: str, handler: JobHandler) -> None:
-        self._registry[job_type] = handler
+    def register(
+        self, job_type: str, handler: JobHandler, prepare: PrepareHook | None = None
+    ) -> None:
+        self._registry[job_type] = JobDefinition(run=handler, prepare=prepare)
 
     def supported_types(self) -> list[str]:
         return sorted(self._registry)
 
     def start(self, job_id: str, job_type: str, params: dict[str, Any]) -> None:
-        handler = self._registry.get(job_type)
-        if handler is None:
+        definition = self._registry.get(job_type)
+        if definition is None:
             raise JobError(
                 f"Unknown job type '{job_type}'. Supported: {', '.join(self.supported_types()) or 'none'}."
             )
+
+        # Prepare hook runs on the caller (protocol) thread, before a worker
+        # touches native ML libraries. See JobDefinition.prepare.
+        if definition.prepare is not None:
+            definition.prepare()
 
         with self._lock:
             if self._closed:
@@ -116,7 +139,7 @@ class JobManager:
             cancel = threading.Event()
             self._running[job_id] = cancel
             future = self._executor.submit(
-                self._run, job_id, job_type, handler, params, cancel
+                self._run, job_id, job_type, definition.run, params, cancel
             )
             self._futures[job_id] = future
 

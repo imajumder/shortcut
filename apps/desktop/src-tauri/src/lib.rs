@@ -57,8 +57,12 @@ pub fn run() {
 
             // The job manager shares the database and the engine handle. Its
             // hook is weak, so neither side keeps the other alive forever.
-            let jobs =
-                jobs::JobManager::new(app.handle().clone(), database.clone(), Arc::clone(&backend));
+            let jobs = jobs::JobManager::new(
+                app.handle().clone(),
+                database.clone(),
+                Arc::clone(&backend),
+                paths.clone(),
+            );
             jobs.install_hook();
             match jobs.recover_interrupted() {
                 Ok(0) => {}
@@ -108,6 +112,8 @@ pub fn run() {
             commands::jobs::list_jobs,
             commands::jobs::start_job,
             commands::jobs::cancel_job,
+            commands::transcripts::get_transcript,
+            commands::transcripts::get_transcription_status,
         ]);
 
     let app = builder

@@ -13,6 +13,9 @@ versions follow Semantic Versioning.
 - Milestone 3 job engine: concurrent Python job runner with progress and
   cooperative cancellation, persisted job records, crash recovery, a real
   SHA-256/container fingerprint job, and a PyInstaller sidecar build.
+- Milestone 4 audio + transcription: FFmpeg audio extraction, local
+  faster-whisper transcription, timestamped segments stored in SQLite, and a
+  click-to-seek transcript panel.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -58,17 +61,21 @@ versions follow Semantic Versioning.
   scan matched an independently computed SHA-256 and byte count, jobs survived a
   restart, and a force-killed scan was recovered as failed on the next launch.
 - The frozen engine executable answered `ping` and `shutdown` over a real pipe.
+- Real transcription of synthesized speech through the app: language `en`, two
+  ordered timestamped segments and text matching the spoken content, with
+  cancellation sticking and the transcript surviving a restart.
 
 ### Known limitations
 
-- Media import, playback and the job engine are implemented (Milestones 2–3).
-  Transcription, highlight detection, the editor and export are not
-  (Milestones 4–8). The UI does not pretend otherwise.
-- Only the `media_fingerprint` job exists today; analysis job types are added
-  when their real implementations land.
-- Jobs run one at a time, so a long job delays queued jobs.
+- Media import, playback, jobs and transcription are implemented (Milestones
+  2–4). Scene detection, highlight scoring, the editor and export are not
+  (Milestones 5–8). The UI does not pretend otherwise.
+- Only the Whisper `tiny` model is wired and there is no in-app model download
+  yet; without a locally installed model the Transcribe button is disabled with
+  an explanation.
+- Jobs run one at a time, so a long transcription delays queued jobs.
 - The frozen engine is built but not yet bundled into the installer; FFmpeg is
   likewise downloaded for development only.
 - No installer yet (Milestone 9).
-- Python ML dependencies are not installed; the engine reports their absence
-  truthfully.
+- Python ML dependencies are installed for local transcription; models are
+  data-only downloads and no model weights are committed or bundled.

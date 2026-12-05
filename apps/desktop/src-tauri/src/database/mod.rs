@@ -2,6 +2,7 @@ pub mod jobs;
 pub mod media;
 pub mod projects;
 pub mod schema;
+pub mod transcripts;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};

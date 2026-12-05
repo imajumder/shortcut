@@ -134,6 +134,17 @@ pub fn update_progress(
     Ok(changed > 0)
 }
 
+/// Update the human-readable stage without changing progress. Accepted while
+/// the job is still queued or running.
+pub fn set_stage(connection: &Connection, job_id: &str, stage: &str, now: &str) -> AppResult<bool> {
+    let changed = connection.execute(
+        "UPDATE analysis_jobs SET current_stage = ?1, updated_at = ?2
+         WHERE id = ?3 AND status IN ('queued', 'running')",
+        params![stage, now, job_id],
+    )?;
+    Ok(changed > 0)
+}
+
 /// Finish a job exactly once. Terminal statuses are never overwritten.
 pub fn finish(
     connection: &Connection,

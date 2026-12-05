@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Clock,
+  FileText,
   Film,
   Fingerprint,
   FolderOpen,
@@ -16,7 +17,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
-import type { JobRecord, MediaFile } from "../types";
+import type { JobRecord, MediaFile, TranscriptRecord } from "../types";
 import {
   formatBytes,
   formatDate,
@@ -98,6 +99,101 @@ const JOB_STATUS_LABEL: Record<JobRecord["status"], string> = {
 
 function isActiveJob(job: JobRecord): boolean {
   return job.status === "queued" || job.status === "running";
+}
+
+function JobStatusView({ job, label }: { job: JobRecord; label: string }) {
+  const percent = Math.round(job.progress * 100);
+  return (
+    <div className="job-status">
+      <div className="job-status__row">
+        <span className={`job-badge job-badge--${job.status}`}>
+          {JOB_STATUS_LABEL[job.status]}
+        </span>
+        <span className="job-status__stage">
+          {job.currentStage ? `${job.currentStage} · ` : ""}
+          {isActiveJob(job) ? `${percent}%` : formatDate(job.updatedAt)}
+        </span>
+      </div>
+
+      {isActiveJob(job) ? (
+        <div
+          className="progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          aria-label={label}
+        >
+          <div className="progress__bar" style={{ width: `${percent}%` }} />
+        </div>
+      ) : null}
+
+      {job.status === "failed" && job.errorMessage ? (
+        <p className="job-status__error">{job.errorMessage}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function TranscriptView({
+  transcript,
+  state,
+  error,
+  onSeek,
+}: {
+  transcript: TranscriptRecord | null;
+  state: "idle" | "loading" | "ready" | "error";
+  error: string | null;
+  onSeek: (ms: number) => void;
+}) {
+  if (state === "loading") {
+    return <p className="job-panel__hint">Loading transcript…</p>;
+  }
+  if (error) {
+    return <p className="job-status__error">{error}</p>;
+  }
+  if (!transcript) {
+    return (
+      <p className="job-panel__hint">
+        No transcript yet. Transcribe this file to see timestamped text.
+      </p>
+    );
+  }
+  if (transcript.segments.length === 0) {
+    return (
+      <p className="job-panel__hint">
+        No speech was detected. The model heard nothing it could transcribe.
+      </p>
+    );
+  }
+
+  return (
+    <div className="transcript">
+      <div className="transcript__meta">
+        <span>{transcript.language?.toUpperCase() ?? "Unknown language"}</span>
+        <span>
+          {transcript.segments.length} segments · {transcript.modelName}
+        </span>
+      </div>
+      <ol className="transcript__list">
+        {transcript.segments.map((segment) => (
+          <li key={segment.seq}>
+            <button
+              type="button"
+              className="transcript__segment"
+              onClick={() => onSeek(segment.startMs)}
+              title="Play from this segment"
+            >
+              <span className="transcript__time">
+                {formatDuration(segment.startMs)}
+              </span>
+              <span>{segment.text}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 function MediaPreview({ media }: { media: MediaFile }) {
@@ -200,11 +296,24 @@ export function ProjectDetail() {
   const startJob = useAppStore((state) => state.startJob);
   const cancelJob = useAppStore((state) => state.cancelJob);
   const applyJobUpdate = useAppStore((state) => state.applyJobUpdate);
+  const transcriptionStatus = useAppStore((state) => state.transcriptionStatus);
+  const transcript = useAppStore((state) => state.transcript);
+  const transcriptState = useAppStore((state) => state.transcriptState);
+  const transcriptError = useAppStore((state) => state.transcriptError);
+  const loadTranscriptionStatus = useAppStore(
+    (state) => state.loadTranscriptionStatus,
+  );
+  const loadTranscript = useAppStore((state) => state.loadTranscript);
   const revealProject = useAppStore((state) => state.revealProject);
   const pushToast = useAppStore((state) => state.pushToast);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<MediaFile | null>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void loadTranscriptionStatus();
+  }, [loadTranscriptionStatus]);
 
   // Job updates come from the Rust job manager, which persists every state
   // change before emitting it. The listener is removed on unmount.
@@ -230,12 +339,33 @@ export function ProjectDetail() {
   const selectedJobs = selected
     ? jobs.filter((job) => job.mediaId === selected.id)
     : [];
-  const latestJob = selectedJobs[0] ?? null;
-  const activeJob = selectedJobs.find(isActiveJob) ?? null;
+  const fingerprintJob =
+    selectedJobs.find((job) => job.jobType === "media_fingerprint") ?? null;
+  const transcribeJob =
+    selectedJobs.find((job) => job.jobType === "transcribe") ?? null;
+  const activeFingerprint =
+    fingerprintJob && isActiveJob(fingerprintJob) ? fingerprintJob : null;
+  const activeTranscribe =
+    transcribeJob && isActiveJob(transcribeJob) ? transcribeJob : null;
   const fingerprint =
-    latestJob?.status === "completed"
-      ? parseFingerprint(latestJob.resultJson)
+    fingerprintJob?.status === "completed"
+      ? parseFingerprint(fingerprintJob.resultJson)
       : null;
+
+  // Load the saved transcript whenever the selected media changes.
+  useEffect(() => {
+    if (selected?.id) void loadTranscript(selected.id);
+  }, [selected?.id, loadTranscript]);
+
+  const seekTo = (ms: number) => {
+    const player =
+      viewerRef.current?.querySelector<HTMLMediaElement>("video, audio");
+    if (!player) return;
+    player.currentTime = ms / 1000;
+    void player.play().catch(() => {
+      // Autoplay can be refused; the position is still updated.
+    });
+  };
 
   const handleImport = async () => {
     try {
@@ -461,7 +591,7 @@ export function ProjectDetail() {
         <section className="media-stage">
           {selected ? (
             <>
-              <div className="media-stage__viewer">
+              <div className="media-stage__viewer" ref={viewerRef}>
                 <MediaPreview key={selected.id} media={selected} />
               </div>
 
@@ -539,12 +669,12 @@ export function ProjectDetail() {
                         cancelled.
                       </p>
                     </div>
-                    {activeJob ? (
+                    {activeFingerprint ? (
                       <Button
                         variant="danger"
                         size="sm"
                         icon={<Square size={13} />}
-                        onClick={() => void cancelJob(activeJob.id)}
+                        onClick={() => void cancelJob(activeFingerprint.id)}
                       >
                         Cancel
                       </Button>
@@ -562,69 +692,82 @@ export function ProjectDetail() {
                     )}
                   </div>
 
-                  {latestJob ? (
-                    <div className="job-status">
-                      <div className="job-status__row">
-                        <span
-                          className={`job-badge job-badge--${latestJob.status}`}
-                        >
-                          {JOB_STATUS_LABEL[latestJob.status]}
-                        </span>
-                        <span className="job-status__stage">
-                          {latestJob.currentStage
-                            ? `${latestJob.currentStage} · `
-                            : ""}
-                          {isActiveJob(latestJob)
-                            ? `${Math.round(latestJob.progress * 100)}%`
-                            : formatDate(latestJob.updatedAt)}
-                        </span>
-                      </div>
-
-                      {isActiveJob(latestJob) ? (
-                        <div
-                          className="progress"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={Math.round(latestJob.progress * 100)}
-                          aria-label="Content scan progress"
-                        >
-                          <div
-                            className="progress__bar"
-                            style={{
-                              width: `${Math.round(latestJob.progress * 100)}%`,
-                            }}
-                          />
-                        </div>
-                      ) : null}
-
-                      {latestJob.status === "failed" &&
-                      latestJob.errorMessage ? (
-                        <p className="job-status__error">
-                          {latestJob.errorMessage}
-                        </p>
-                      ) : null}
-
-                      {fingerprint ? (
-                        <dl className="job-result">
-                          <div>
-                            <dt>SHA-256</dt>
-                            <dd title={fingerprint.sha256}>
-                              <code>{fingerprint.sha256}</code>
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Container</dt>
-                            <dd>{fingerprint.container}</dd>
-                          </div>
-                          <div>
-                            <dt>Scanned</dt>
-                            <dd>{formatBytes(fingerprint.sizeBytes)}</dd>
-                          </div>
-                        </dl>
-                      ) : null}
-                    </div>
+                  {fingerprintJob ? (
+                    <JobStatusView job={fingerprintJob} label="Content scan progress" />
                   ) : null}
+
+                  {fingerprint ? (
+                    <dl className="job-result">
+                      <div>
+                        <dt>SHA-256</dt>
+                        <dd title={fingerprint.sha256}>
+                          <code>{fingerprint.sha256}</code>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Container</dt>
+                        <dd>{fingerprint.container}</dd>
+                      </div>
+                      <div>
+                        <dt>Scanned</dt>
+                        <dd>{formatBytes(fingerprint.sizeBytes)}</dd>
+                      </div>
+                    </dl>
+                  ) : null}
+                </div>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Transcript</span>
+                      <p>
+                        Extracts the audio, then transcribes it on this computer
+                        with the installed Whisper model. Click a segment to
+                        play from that moment.
+                      </p>
+                    </div>
+                    {activeTranscribe ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        icon={<Square size={13} />}
+                        onClick={() => void cancelJob(activeTranscribe.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<FileText size={15} />}
+                        disabled={!transcriptionStatus?.available}
+                        title={transcriptionStatus?.reason ?? undefined}
+                        onClick={() => void startJob(selected.id, "transcribe")}
+                      >
+                        Transcribe
+                      </Button>
+                    )}
+                  </div>
+
+                  {transcriptionStatus && !transcriptionStatus.available ? (
+                    <p className="job-panel__hint">
+                      {transcriptionStatus.reason}
+                    </p>
+                  ) : null}
+
+                  {transcribeJob ? (
+                    <JobStatusView
+                      job={transcribeJob}
+                      label="Transcription progress"
+                    />
+                  ) : null}
+
+                  <TranscriptView
+                    transcript={transcript}
+                    state={transcriptState}
+                    error={transcriptError}
+                    onSeek={seekTo}
+                  />
                 </div>
 
                 <div className="media-stage__footnote">

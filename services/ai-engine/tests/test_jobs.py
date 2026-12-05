@@ -198,6 +198,51 @@ def test_container_sniffing(head: bytes, expected: str) -> None:
     assert detect_container(head) == expected
 
 
+def test_prepare_runs_before_the_worker_starts() -> None:
+    order: list[str] = []
+
+    def prepare() -> None:
+        order.append("prepare")
+
+    def work(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+        order.append("worker")
+        return {}
+
+    collector = Collector()
+    manager = make_manager(collector, {"ordered": work})
+    manager.register("ordered", work, prepare=prepare)
+    try:
+        manager.start("job-order", "ordered", {})
+        collector.wait_for("job.completed", "job-order")
+    finally:
+        manager.shutdown()
+
+    assert order == ["prepare", "worker"]
+
+
+def test_a_failing_prepare_rejects_the_job_without_dispatching() -> None:
+    ran = False
+
+    def prepare() -> None:
+        raise JobError("native libraries are unavailable")
+
+    def work(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal ran
+        ran = True
+        return {}
+
+    collector = Collector()
+    manager = make_manager(collector)
+    manager.register("guarded", work, prepare=prepare)
+    try:
+        with pytest.raises(JobError, match="native libraries"):
+            manager.start("job-guarded", "guarded", {})
+    finally:
+        manager.shutdown()
+
+    assert ran is False
+
+
 def test_fingerprint_is_cooperative() -> None:
     """A cancelled context raises before the next chunk is read."""
     cancel = threading.Event()

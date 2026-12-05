@@ -7,11 +7,12 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** Milestones 1–3 (desktop shell, project system, Python
-> IPC foundation, local media import/playback, and the background job engine) are
-> implemented and verified on Windows 11. AI analysis, the editor and export are
-> the next milestones. The app never displays mock results; unfinished features
-> are not exposed as buttons.
+> **Status: early alpha.** Milestones 1–4 (desktop shell, project system, Python
+> IPC foundation, local media import/playback, the background job engine, and
+> local speech transcription) are implemented and verified on Windows 11. Scene
+> analysis, highlight detection, the editor and export are the next milestones.
+> The app never displays mock results; unfinished features are not exposed as
+> buttons.
 
 ## Why ClipForge
 
@@ -42,7 +43,9 @@ Details and trade-offs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 ## Development
 
 Prerequisites: Windows 10/11 x64, Node 24+, Rust 1.98 MSVC, VS 2022 C++ build
-tools, Python 3.11+ (3.12 recommended for the full AI stack).
+tools, Python 3.11+ (3.12 recommended for the release build). Transcription uses
+a locally installed Whisper model under `%LOCALAPPDATA%\ClipForgeAI\models`; the
+in-app model downloader arrives with the model manager.
 
 ```powershell
 npm run setup         # deps, Python venv and the pinned LGPL FFmpeg build

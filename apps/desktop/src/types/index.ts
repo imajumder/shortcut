@@ -139,6 +139,32 @@ export interface JobRecord {
   finishedAt: string | null;
 }
 
+export interface TranscriptionStatus {
+  available: boolean;
+  modelName: string;
+  modelPath: string | null;
+  reason: string | null;
+}
+
+export interface TranscriptSegment {
+  seq: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+  confidence: number | null;
+}
+
+export interface TranscriptRecord {
+  id: string;
+  projectId: string;
+  mediaId: string;
+  language: string | null;
+  modelName: string;
+  text: string;
+  createdAt: string;
+  segments: TranscriptSegment[];
+}
+
 export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";

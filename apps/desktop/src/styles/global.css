@@ -1827,6 +1827,67 @@ button:disabled {
   font-size: 10px;
 }
 
+.job-panel__hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transcript__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.transcript__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.transcript__segment {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.transcript__segment:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.transcript__time {
+  flex: none;
+  padding-top: 2px;
+  color: var(--accent-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
 .media-stage__empty {
   display: grid;
   place-items: center;

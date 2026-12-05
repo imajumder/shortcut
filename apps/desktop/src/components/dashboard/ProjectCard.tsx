@@ -1,14 +1,15 @@
-import { FolderOpen, Film } from "lucide-react";
+import { ArrowRight, FolderOpen, Film } from "lucide-react";
 import type { Project } from "../../types";
 import { formatRelative, pluralize } from "../../utils/format";
 import { Button } from "../common/Button";
 
 interface ProjectCardProps {
   project: Project;
+  onOpen: (projectId: string) => void;
   onReveal: (projectId: string) => void;
 }
 
-export function ProjectCard({ project, onReveal }: ProjectCardProps) {
+export function ProjectCard({ project, onOpen, onReveal }: ProjectCardProps) {
   return (
     <article className="project-card">
       <div className="project-card__top">
@@ -48,14 +49,24 @@ export function ProjectCard({ project, onReveal }: ProjectCardProps) {
         <span className="project-card__count">
           {pluralize(project.mediaCount, "media file")}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          icon={<FolderOpen size={15} />}
-          onClick={() => onReveal(project.id)}
-        >
-          Open folder
-        </Button>
+        <div className="project-card__actions">
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={`Open folder for ${project.name}`}
+            title="Open project folder"
+            icon={<FolderOpen size={15} />}
+            onClick={() => onReveal(project.id)}
+          />
+          <Button
+            variant="primary"
+            size="sm"
+            iconRight={<ArrowRight size={15} />}
+            onClick={() => onOpen(project.id)}
+          >
+            Open
+          </Button>
+        </div>
       </footer>
     </article>
   );

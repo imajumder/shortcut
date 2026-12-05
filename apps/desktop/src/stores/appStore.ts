@@ -4,6 +4,7 @@ import type {
   AppInfo,
   BackendStatus,
   CreateProjectInput,
+  MediaFile,
   Project,
   SystemCapabilities,
   ToastMessage,
@@ -26,6 +27,13 @@ interface AppStore {
   projectsState: LoadState;
   projectsError: string | null;
 
+  activeProjectId: string | null;
+  media: MediaFile[];
+  mediaState: LoadState;
+  mediaError: string | null;
+  importing: boolean;
+  importingFileName: string | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -41,6 +49,11 @@ interface AppStore {
   loadCapabilities: () => Promise<void>;
   refreshBackend: () => Promise<void>;
   createProject: (input: CreateProjectInput) => Promise<Project | null>;
+  openProject: (projectId: string) => Promise<void>;
+  closeProject: () => void;
+  loadMedia: (projectId?: string) => Promise<void>;
+  importMedia: (path: string) => Promise<MediaFile | null>;
+  removeMedia: (mediaId: string) => Promise<void>;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -49,6 +62,10 @@ interface AppStore {
 }
 
 let toastCounter = 0;
+
+function fileNameFromPath(path: string): string {
+  return path.split(/[\\/]/).pop() || "media file";
+}
 
 export const useAppStore = create<AppStore>((set, get) => ({
   view: "dashboard",
@@ -63,6 +80,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
   projects: [],
   projectsState: "idle",
   projectsError: null,
+
+  activeProjectId: null,
+  media: [],
+  mediaState: "idle",
+  mediaError: null,
+  importing: false,
+  importingFileName: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -146,6 +170,100 @@ export const useAppStore = create<AppStore>((set, get) => ({
         detail: apiError.message,
       });
       return null;
+    }
+  },
+
+  openProject: async (projectId) => {
+    set({
+      activeProjectId: projectId,
+      view: "project",
+      media: [],
+      mediaState: "idle",
+      mediaError: null,
+    });
+    await get().loadMedia(projectId);
+  },
+
+  closeProject: () =>
+    set({
+      activeProjectId: null,
+      view: "projects",
+      media: [],
+      mediaState: "idle",
+      mediaError: null,
+    }),
+
+  loadMedia: async (projectId) => {
+    const id = projectId ?? get().activeProjectId;
+    if (!id) return;
+
+    set({ mediaState: "loading", mediaError: null });
+    try {
+      const media = await api.listMedia(id);
+      // Ignore a response that arrived after the user navigated away.
+      if (get().activeProjectId !== id) return;
+      set({ media, mediaState: "ready" });
+    } catch (error) {
+      if (get().activeProjectId !== id) return;
+      set({ mediaState: "error", mediaError: toApiError(error).message });
+    }
+  },
+
+  importMedia: async (path) => {
+    const projectId = get().activeProjectId;
+    if (!projectId) return null;
+
+    set({ importing: true, importingFileName: fileNameFromPath(path) });
+    try {
+      const media = await api.importMedia(projectId, path);
+      if (get().activeProjectId !== projectId) {
+        // The import succeeded but the user moved to another project; do not
+        // append this file to the wrong media list.
+        void get().loadProjects();
+        return media;
+      }
+      set((state) => ({
+        media: [...state.media, media],
+        mediaState: "ready",
+        mediaError: null,
+      }));
+      get().pushToast({
+        kind: "success",
+        title: "Media added",
+        detail: media.fileName,
+      });
+      void get().loadProjects();
+      return media;
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not import media",
+        detail: toApiError(error).message,
+      });
+      return null;
+    } finally {
+      set({ importing: false, importingFileName: null });
+    }
+  },
+
+  removeMedia: async (mediaId) => {
+    try {
+      await api.removeMedia(mediaId);
+      set((state) => ({
+        media: state.media.filter((item) => item.id !== mediaId),
+      }));
+      get().pushToast({
+        kind: "success",
+        title: "Removed from project",
+        detail: "The original file on disk was not changed.",
+      });
+      void get().loadProjects();
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not remove media",
+        detail: toApiError(error).message,
+      });
     }
   },
 

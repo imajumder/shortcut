@@ -12,7 +12,7 @@ End users never need any of this. For contributors:
 | MSVC Build Tools | VS 2022 + Windows SDK | C++ desktop workload |
 | WebView2 Runtime | Evergreen | Preinstalled on Windows 11 |
 | Python | 3.12 (packaging), 3.11+ (engine) | 3.14 works for the protocol layer only |
-| FFmpeg | LGPL build | Required from Milestone 2 onward |
+| FFmpeg | Pinned LGPL build | Fetched by `npm run setup`; do not install a GPL build |
 
 Rust and Python may be installed but not on `PATH`. The scripts in `scripts/`
 resolve them explicitly. This repository does **not** modify your system `PATH`.
@@ -21,12 +21,23 @@ resolve them explicitly. This repository does **not** modify your system `PATH`.
 
 ```powershell
 npm install
-npm run setup        # creates services/ai-engine/.venv and installs engine deps
+npm run setup        # deps, Python venv, pinned/verified LGPL FFmpeg
 npm run dev          # starts Vite + Tauri in development mode
 ```
 
-`npm run setup` also installs the frontend workspace when needed. If Python is
-not discoverable, set `CLIPFORGE_PYTHON` to the interpreter path for the session:
+`npm run setup` installs the frontend workspace, creates the engine venv and
+downloads FFmpeg from the pinned URL after verifying its SHA-256. To skip or
+retry the media tools independently:
+
+```powershell
+npm run setup:ffmpeg
+powershell -File scripts/setup-dev.ps1 -SkipMediaTools
+```
+
+FFmpeg/FFprobe are extracted to `services/media-tools/ffmpeg` and are
+git-ignored. The fetch script refuses a build that enables GPL or `libx264`.
+If Python is not discoverable, set `CLIPFORGE_PYTHON` to the interpreter path for
+the session:
 
 ```powershell
 $env:CLIPFORGE_PYTHON = "C:\Path\To\python.exe"
@@ -37,13 +48,29 @@ $env:CLIPFORGE_PYTHON = "C:\Path\To\python.exe"
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Desktop app with hot reload |
+| `npm run setup:ffmpeg` | Download/verify the pinned FFmpeg/FFprobe build |
 | `npm run typecheck` | TypeScript strict check |
 | `npm run lint` | ESLint |
-| `npm run test:rust` | Rust unit tests (DB, paths, protocol) |
+| `npm run test:rust` | Rust tests (DB, paths, protocol, real media import) |
 | `npm run test:python` | Pytest for the AI engine |
 | `npm run check` | Typecheck + lint + Rust + Python tests |
 | `npm run build` | Production frontend bundle |
 | `npm run tauri build` | Windows installer (after M9 packaging work) |
+
+## How the media tools are found in development
+
+In debug builds the Rust core resolves, in order:
+
+1. `CLIPFORGE_FFMPEG_DIR` (a directory containing `ffmpeg.exe`/`ffprobe.exe` or
+   their `bin` child)
+2. `<repo>/services/media-tools/ffmpeg`
+3. the running executable's directory and its `ffmpeg` child
+4. the Tauri resource directory and its `ffmpeg` child
+
+Release builds bundle the whole FFmpeg folder as a Tauri resource; the dev
+fallback is compiled out. The Settings screen shows the paths and versions that
+were actually found, so a misconfigured machine is visible rather than silently
+guessing.
 
 ## How the Python engine is found in development
 

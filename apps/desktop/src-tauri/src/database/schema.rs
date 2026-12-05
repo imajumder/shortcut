@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -25,6 +25,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 1)?;
         transaction.commit()?;
         version = 1;
+    }
+
+    if version < 2 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V2)?;
+        transaction.pragma_update(None, "user_version", 2)?;
+        transaction.commit()?;
+        version = 2;
     }
 
     Ok(version)
@@ -205,6 +213,15 @@ CREATE INDEX idx_segments_clip ON clip_segments(clip_id, seq);
 CREATE INDEX idx_exports_project ON export_jobs(project_id, status);
 "#;
 
+/// v2 adds generated-thumbnail tracking and prevents the same source file from
+/// being imported twice into one project. Windows paths are case-insensitive.
+const SCHEMA_V2: &str = r#"
+ALTER TABLE media_files ADD COLUMN thumbnail_path TEXT;
+
+CREATE UNIQUE INDEX idx_media_project_path
+    ON media_files(project_id, path COLLATE NOCASE);
+"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +240,60 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
             .expect("count projects");
         assert_eq!(projects, 0);
+    }
+
+    #[test]
+    fn upgrades_v1_database_and_preserves_media_rows() {
+        let mut connection = Connection::open_in_memory().expect("in-memory db");
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        connection.execute_batch(SCHEMA_V1).expect("v1 schema");
+        connection
+            .pragma_update(None, "user_version", 1)
+            .expect("set v1");
+
+        connection
+            .execute(
+                "INSERT INTO projects
+                    (id, name, description, directory, created_at, updated_at)
+                 VALUES ('p1', 'Legacy', '', 'C:/Legacy', '2026-01-01', '2026-01-01')",
+                [],
+            )
+            .expect("project");
+        connection
+            .execute(
+                "INSERT INTO media_files
+                    (id, project_id, path, file_name, size_bytes, created_at, updated_at)
+                 VALUES ('m1', 'p1', 'C:/Legacy/clip.mp4', 'clip.mp4', 100, '2026-01-01', '2026-01-01')",
+                [],
+            )
+            .expect("media");
+
+        let version = migrate(&mut connection).expect("upgrade");
+        assert_eq!(version, 2);
+
+        let (name, thumbnail): (String, Option<String>) = connection
+            .query_row(
+                "SELECT p.name, m.thumbnail_path FROM projects p
+                 JOIN media_files m ON m.project_id = p.id WHERE m.id = 'm1'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("preserved row");
+        assert_eq!(name, "Legacy");
+        assert!(thumbnail.is_none());
+
+        let duplicate = connection.execute(
+            "INSERT INTO media_files
+                (id, project_id, path, file_name, size_bytes, created_at, updated_at)
+             VALUES ('m2', 'p1', 'c:/legacy/CLIP.mp4', 'clip.mp4', 100, '2026-01-01', '2026-01-01')",
+            [],
+        );
+        assert!(
+            duplicate.is_err(),
+            "duplicate path must be rejected case-insensitively"
+        );
     }
 
     #[test]

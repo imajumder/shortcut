@@ -37,6 +37,7 @@ export function Dashboard() {
   const backendError = useAppStore((state) => state.backendError);
   const appInfo = useAppStore((state) => state.appInfo);
   const openCreateModal = useAppStore((state) => state.openCreateModal);
+  const openProject = useAppStore((state) => state.openProject);
   const revealProject = useAppStore((state) => state.revealProject);
   const setView = useAppStore((state) => state.setView);
 
@@ -188,6 +189,7 @@ export function Dashboard() {
                 <ProjectCard
                   key={project.id}
                   project={project}
+                  onOpen={(id) => void openProject(id)}
                   onReveal={(id) => void revealProject(id)}
                 />
               ))}
@@ -260,11 +262,12 @@ export function Dashboard() {
           </Card>
 
           <Card className="panel panel--muted">
-            <p className="eyebrow">Next milestone</p>
-            <h3>Import &amp; media intelligence</h3>
+            <p className="eyebrow">Media library</p>
+            <h3>Import and inspect recordings</h3>
             <p className="panel__text">
-              Media import, FFprobe metadata, thumbnails and playback are next.
-              Analysis screens will only appear once they return real results.
+              Open a project to import video or audio. ClipForge reads real
+              FFprobe metadata, extracts a thumbnail and plays supported files
+              locally. Transcription and analysis come next.
             </p>
           </Card>
 

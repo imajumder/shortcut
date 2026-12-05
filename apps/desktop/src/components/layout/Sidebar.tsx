@@ -38,7 +38,8 @@ export function Sidebar() {
       <nav className="nav" aria-label="Main navigation">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = view === item.view;
+          const active =
+            view === item.view || (item.view === "projects" && view === "project");
           return (
             <button
               key={item.view}

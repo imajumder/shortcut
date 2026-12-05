@@ -4,6 +4,8 @@ import type {
   BackendPing,
   BackendStatus,
   CreateProjectInput,
+  MediaCapabilities,
+  MediaFile,
   Project,
   SystemCapabilities,
 } from "../types";
@@ -32,6 +34,18 @@ export const api = {
 
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") =>
     invoke<void>("reveal_app_path", { kind }),
+
+  getMediaCapabilities: () =>
+    invoke<MediaCapabilities>("get_media_capabilities"),
+
+  listMedia: (projectId: string) =>
+    invoke<MediaFile[]>("list_media", { projectId }),
+
+  importMedia: (projectId: string, path: string) =>
+    invoke<MediaFile>("import_media", { projectId, path }),
+
+  removeMedia: (mediaId: string) =>
+    invoke<void>("remove_media", { mediaId }),
 };
 
 export class ApiError extends Error {

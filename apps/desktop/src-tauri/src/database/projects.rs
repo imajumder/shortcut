@@ -107,6 +107,15 @@ pub fn touch(connection: &Connection, project_id: &str, timestamp: &str) -> AppR
     Ok(())
 }
 
+/// Record real project activity (media import, and later analysis/edits).
+pub fn touch_updated(connection: &Connection, project_id: &str, timestamp: &str) -> AppResult<()> {
+    connection.execute(
+        "UPDATE projects SET updated_at = ?1, last_opened_at = ?1 WHERE id = ?2",
+        params![timestamp, project_id],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

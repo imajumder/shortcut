@@ -8,14 +8,27 @@ versions follow Semantic Versioning.
 ### Added
 
 - Milestone 1 foundation: Tauri 2 + React 19 + TypeScript shell.
+- Milestone 2 media engine: pinned, checksum-verified LGPL FFmpeg/FFprobe;
+  real FFprobe metadata, JPEG thumbnails, project media library and playback.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
-- Dashboard, project creation/listing, system capability and privacy screens.
+- Dashboard, project workspace, project creation/listing, system capability and
+  privacy screens.
 - CPU/RAM/disk/GPU capability probe and backend health check.
-- Rust and Python unit tests for migrations, path safety, protocol validation and
-  file-database persistence across restarts.
+- Rust and Python unit tests for migrations, path safety, protocol validation,
+  file-database persistence, metadata parsing and real FFmpeg media import.
 - `npm run check` aggregate verification and Cargo-locating `scripts/test-rust.ps1`.
 - Architecture, dependency/licensing audit, privacy and security docs.
+
+### Changed
+
+- Database schema v2 adds `media_files.thumbnail_path` and rejects duplicate
+  source paths per project (case-insensitive).
+- Media playback uses Tauri's asset protocol with explicit allow-listing of
+  database-derived source and thumbnail paths; the renderer cannot request
+  arbitrary files.
+- Import is a single blocking worker command with a hard FFprobe/FFmpeg timeout;
+  the UI shows a real busy state and never a fake progress percentage.
 
 ### Fixed
 
@@ -29,11 +42,20 @@ versions follow Semantic Versioning.
 
 - Window launch, Python handshake, real Tauri command round-trip for project
   creation, restart persistence and clean process shutdown on Windows 11.
+- Real media import through the webview: a 20-second H.264/AAC MP4 produced
+  1280×720 at 30 fps with a 20 000 ms duration, a real JPEG thumbnail, playback
+  through `asset.localhost` (`readyState` 4) and persistence across a restart.
+- Duplicate imports are rejected as conflicts; removing media deletes only the
+  reference and generated thumbnail and leaves the source file untouched.
 
 ### Known limitations
 
-- Media import, transcription, highlight detection, editor and export are not
-  implemented yet (Milestones 2–8). The UI does not pretend otherwise.
+- Media import and playback are implemented (Milestone 2). Transcription,
+  highlight detection, the editor and export are not (Milestones 3–8). The UI
+  does not pretend otherwise.
+- The built-in player uses Chromium codecs. Unsupported containers/codecs show an
+  explicit note; preview transcoding is not implemented yet.
+- FFmpeg is downloaded for development but not yet bundled into the installer.
 - No installer yet (Milestone 9).
 - Python ML dependencies are not installed; the engine reports their absence
   truthfully.

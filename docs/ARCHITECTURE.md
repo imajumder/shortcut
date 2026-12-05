@@ -106,6 +106,7 @@ Rules:
 | --- | --- |
 | `commands/` | Narrow Tauri command surface; validates input, delegates |
 | `database/` | Connection, migrations, typed project/media/job queries |
+| `media/` | Tool discovery, FFprobe parsing, thumbnails, import/removal |
 | `process/` | Python lifecycle, JSONL encoder/decoder, pending requests |
 | `filesystem/` | Atomic writes, filename sanitisation, project tree |
 | `capabilities.rs` | CPU/RAM/disk/GPU probe (sysinfo + DXGI) |
@@ -119,10 +120,14 @@ Rules:
   from the frontend as arbitrary paths.
 - Generated names are sanitised (`[A-Za-z0-9._ -]`, reserved Windows names
   rejected, length capped) and de-duplicated with numeric suffixes.
-- FFmpeg will be invoked with `Command::arg(...)` argument vectors only. No
-  shell strings, no `cmd /c`.
+- FFmpeg is invoked with `Command::arg(...)` argument vectors only. No shell
+  strings, no `cmd /c`. Every probe/thumbnail call has a hard timeout and drained
+  stdout/stderr pipes.
 - Tauri capabilities are allow-listed per window. The frontend cannot read
   arbitrary files; it receives data through commands.
+- Playback uses Tauri's asset protocol. The runtime scope is populated only with
+  absolute paths read from the media database (and existing thumbnail files), so
+  the renderer cannot turn a crafted URL into arbitrary file access.
 - Transcripts and model output are untrusted input and are schema-validated
   before being stored or rendered.
 
@@ -138,12 +143,16 @@ media rows store absolute source paths plus metadata. The project tree holds:
 ```
 <ProjectsRoot>/<Project Name>/
   project.json          # atomic, human-readable manifest
-  media/                # optional copies; sources may be referenced in place
+  media/thumbnails/     # generated JPEG thumbnails (safe to delete/regenerate)
   analysis/{transcripts,scenes,highlights,metadata}/
   clips/{thumbnails,previews}/
   exports/
   backups/
 ```
+
+Source media is referenced in place; it is never copied or modified. Removing a
+media row deletes only the row and its generated thumbnail. Schema v2 enforces a
+case-insensitive unique source path per project.
 
 `project.json` is written atomically (temp file + `fsync` + rename) and is a
 recovery fallback if the central database is lost.
@@ -186,6 +195,8 @@ Rules:
 - `services/api.ts` is the only module that calls `invoke`; screens never talk
   to Tauri directly.
 - Zustand stores UI state; durable state lives in SQLite.
+- Project cards open a real workspace: media list, metadata, local playback and
+  removal. A single command performs import so the busy state matches the work.
 - Every command has loading, error and success states. No fake progress bars.
 
 ## 7. Packaging strategy
@@ -248,5 +259,10 @@ with an actionable error if it is missing.
 Milestone 1 is complete only when: the app launches from a clean `npm run dev`,
 the dashboard loads, a project is created on disk + in SQLite, it survives a
 restart, the Python engine answers `ping`, and Rust/Python unit tests pass.
-Later milestones may not build on unstable media/timestamp foundations
-(Milestone 2 must land before the editor work in Milestone 7).
+
+Milestone 2 is complete only when: a real video imports with FFprobe metadata and
+a generated thumbnail, duplicate imports are rejected, playback works through the
+allow-listed asset protocol, removal leaves the source untouched, and the app
+survives a restart with the media record intact. Later milestones may not build
+on unstable media/timestamp foundations (Milestone 2 must land before the editor
+work in Milestone 7).

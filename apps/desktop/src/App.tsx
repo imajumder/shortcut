@@ -5,6 +5,7 @@ import { ToastHost } from "./components/common/ToastHost";
 import { CreateProjectModal } from "./components/dashboard/CreateProjectModal";
 import { Dashboard } from "./app/Dashboard";
 import { Projects } from "./app/Projects";
+import { ProjectDetail } from "./app/ProjectDetail";
 import { Settings } from "./app/Settings";
 import { useAppStore } from "./stores/appStore";
 import type { BackendStatus } from "./types";
@@ -53,6 +54,7 @@ export default function App() {
       <main className="app-main">
         {view === "dashboard" ? <Dashboard /> : null}
         {view === "projects" ? <Projects /> : null}
+        {view === "project" ? <ProjectDetail /> : null}
         {view === "settings" ? <Settings /> : null}
       </main>
       <CreateProjectModal />

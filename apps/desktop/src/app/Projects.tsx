@@ -12,6 +12,7 @@ export function Projects() {
   const projectsError = useAppStore((state) => state.projectsError);
   const loadProjects = useAppStore((state) => state.loadProjects);
   const openCreateModal = useAppStore((state) => state.openCreateModal);
+  const openProject = useAppStore((state) => state.openProject);
   const revealProject = useAppStore((state) => state.revealProject);
 
   const [query, setQuery] = useState("");
@@ -99,6 +100,7 @@ export function Projects() {
             <ProjectCard
               key={project.id}
               project={project}
+              onOpen={(id) => void openProject(id)}
               onReveal={(id) => void revealProject(id)}
             />
           ))}

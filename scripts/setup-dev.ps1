@@ -6,7 +6,14 @@
 .DESCRIPTION
     Installs desktop dependencies, creates the Python virtual environment and
     installs engine dependencies. Does not modify system PATH or registry.
+
+    The pinned LGPL FFmpeg/FFprobe build is downloaded and checksum-verified by
+    default. Pass -SkipMediaTools to skip it (media import will then report that
+    FFmpeg is missing until `npm run setup:ffmpeg` is run).
 #>
+param(
+    [switch]$SkipMediaTools
+)
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -68,6 +75,17 @@ try {
 }
 finally {
     Pop-Location
+}
+
+if ($SkipMediaTools) {
+    Write-Warning "Skipping FFmpeg. Run 'npm run setup:ffmpeg' before importing media."
+}
+else {
+    Write-Host "Fetching and verifying FFmpeg/FFprobe..." -ForegroundColor Cyan
+    & (Join-Path $PSScriptRoot "fetch-ffmpeg.ps1")
+    if ($LASTEXITCODE -ne 0) {
+        throw "FFmpeg setup failed. Re-run 'npm run setup:ffmpeg' after checking your connection."
+    }
 }
 
 Write-Host ""

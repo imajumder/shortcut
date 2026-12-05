@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   CheckCircle2,
   Copy,
   Cpu,
   Database,
+  Film,
   FolderOpen,
   Gauge,
   HardDrive,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import { api, toApiError } from "../services/api";
 import { useAppStore } from "../stores/appStore";
-import type { BackendPing } from "../types";
+import type { BackendPing, MediaCapabilities } from "../types";
 import { formatBytes } from "../utils/format";
 import { Button } from "../components/common/Button";
 import { Card } from "../components/common/Card";
@@ -70,6 +71,48 @@ export function Settings() {
   const [ping, setPing] = useState<BackendPing | null>(null);
   const [pinging, setPinging] = useState(false);
   const [pingError, setPingError] = useState<string | null>(null);
+
+  const [mediaCaps, setMediaCaps] = useState<MediaCapabilities | null>(null);
+  const [mediaCapsLoading, setMediaCapsLoading] = useState(true);
+  const [mediaCapsError, setMediaCapsError] = useState<string | null>(null);
+
+  // Initial probe runs outside the synchronous effect body: state is only set
+  // from the promise callbacks, which avoids cascading renders on mount.
+  useEffect(() => {
+    let active = true;
+    api.getMediaCapabilities().then(
+      (capabilities) => {
+        if (!active) return;
+        setMediaCaps(capabilities);
+        setMediaCapsError(capabilities.available ? null : capabilities.error);
+        setMediaCapsLoading(false);
+      },
+      (error: unknown) => {
+        if (!active) return;
+        setMediaCaps(null);
+        setMediaCapsError(toApiError(error).message);
+        setMediaCapsLoading(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const loadMediaCapabilities = useCallback(async () => {
+    setMediaCapsLoading(true);
+    setMediaCapsError(null);
+    try {
+      const capabilities = await api.getMediaCapabilities();
+      setMediaCaps(capabilities);
+      setMediaCapsError(capabilities.available ? null : capabilities.error);
+    } catch (error) {
+      setMediaCaps(null);
+      setMediaCapsError(toApiError(error).message);
+    } finally {
+      setMediaCapsLoading(false);
+    }
+  }, []);
 
   const runHealthCheck = async () => {
     setPinging(true);
@@ -194,6 +237,89 @@ export function Settings() {
               verifies the JSONL protocol. It does not run AI analysis.
             </p>
           )}
+        </Card>
+
+        <Card className="panel settings-span-2">
+          <div className="panel__header">
+            <div className="panel__title">
+              <Film size={18} />
+              <h2>Media engine</h2>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<RefreshCw size={14} />}
+              onClick={() => void loadMediaCapabilities()}
+              loading={mediaCapsLoading}
+            >
+              Re-check
+            </Button>
+          </div>
+
+          {mediaCapsError ? (
+            <p className="notice notice--error notice--inline">{mediaCapsError}</p>
+          ) : null}
+
+          {mediaCaps ? (
+            <>
+              <div className="engine-row">
+                <div>
+                  <span className="field__label">Status</span>
+                  {mediaCaps.available ? (
+                    <span className="status-inline status-inline--ok">
+                      <CheckCircle2 size={14} /> Ready
+                    </span>
+                  ) : (
+                    <span className="status-inline status-inline--error">
+                      <XCircle size={14} /> Unavailable
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <span className="field__label">FFmpeg</span>
+                  <strong>{mediaCaps.ffmpegVersion ?? "—"}</strong>
+                </div>
+                <div>
+                  <span className="field__label">FFprobe</span>
+                  <strong>{mediaCaps.ffprobeVersion ?? "—"}</strong>
+                </div>
+                <div>
+                  <span className="field__label">H.264 export</span>
+                  <strong>
+                    {mediaCaps.h264Mf
+                      ? "Media Foundation (h264_mf)"
+                      : "Unavailable"}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="storage-list">
+                <div>
+                  <span className="field__label">FFmpeg binary</span>
+                  {mediaCaps.ffmpegPath ? (
+                    <CopyPath value={mediaCaps.ffmpegPath} />
+                  ) : (
+                    <p className="panel__text">Not found</p>
+                  )}
+                </div>
+                <div>
+                  <span className="field__label">FFprobe binary</span>
+                  {mediaCaps.ffprobePath ? (
+                    <CopyPath value={mediaCaps.ffprobePath} />
+                  ) : (
+                    <p className="panel__text">Not found</p>
+                  )}
+                </div>
+              </div>
+
+              <p className="panel__text panel__text--fine">
+                LGPL FFmpeg build verified at install time. H.264 export uses
+                Windows Media Foundation, so no GPL libx264 binary is shipped.
+              </p>
+            </>
+          ) : !mediaCapsError ? (
+            <p className="panel__text">Checking FFmpeg and FFprobe…</p>
+          ) : null}
         </Card>
 
         <Card className="panel">

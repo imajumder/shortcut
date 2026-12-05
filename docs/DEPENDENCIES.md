@@ -60,6 +60,27 @@ Plan for ClipForge 1.0:
   with its own installer component, full corresponding-source offer, and a
   clear license notice. Never link it into the MIT application.
 
+### Pinned development build (Milestone 2)
+
+| Field | Value |
+| --- | --- |
+| Release | BtbN/FFmpeg-Builds `autobuild-2026-12-04-12-45` |
+| Asset | `ffmpeg-n8.1.4-3-gdda796fddf-win64-lgpl-8.1.zip` |
+| SHA-256 | `c4b0c8d8e1b90861be009c3596c9b6f14299ba4cf99c643e3198e5def5d4c1bb` |
+| Size | 163.2 MB |
+| URL | `https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-04-12-45/ffmpeg-n8.1.4-3-gdda796fddf-win64-lgpl-8.1.zip` |
+
+`scripts/fetch-ffmpeg.ps1` downloads this archive, verifies the SHA-256 and
+extracts it to `services/media-tools/ffmpeg/` (git-ignored). It then asserts that
+`ffmpeg -buildconf` contains neither `--enable-gpl` nor `--enable-libx264`, and
+records whether `h264_mf` is available. The verified binaries are
+`ffmpeg n8.1.4-3-gdda796fddf-20261204`, built with GCC 16.2.0.
+
+The binaries are resolved at runtime from `CLIPFORGE_FFMPEG_DIR` (override), the
+development path `services/media-tools/ffmpeg/bin`, the executable directory, or
+the bundled Tauri resource directory. Release packaging (M9) must copy the whole
+`ffmpeg` folder into `resources/` and include the FFmpeg license files.
+
 OpenCV note: `opencv-python` wheels bundle an FFmpeg build. Use OpenCV for
 frame analysis only. All encoding/muxing goes through our audited FFmpeg binary.
 
@@ -120,7 +141,12 @@ Before publishing `v0.1.0`:
   validated against it. The engine will target **Python 3.12** for packaging.
   The protocol layer currently uses only the standard library, with Pydantic
   added as an optional runtime dependency once the venv is created.
-- No FFmpeg binary is installed on the dev machine yet. Milestone 2 must pin a
-  specific LGPL build and record its SHA-256 in `resources/ffmpeg/BUILD_INFO.md`.
+- FFmpeg is pinned and verified for development in `services/media-tools/ffmpeg`
+  but is not yet copied into the Tauri resource bundle. Milestone 9 must ship the
+  folder plus its license/source offer; the installer must fail the build if the
+  binary reports GPL components.
+- The H.264 path assumes Windows Media Foundation (`h264_mf`). It is present in
+  the pinned build on this machine, but export code that consumes it does not
+  exist until Milestone 8; no export preset is exposed yet.
 - `lucide-react` 1.x is a new major; verify tree-shaking and icon names during
   Milestone 1 build.

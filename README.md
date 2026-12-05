@@ -7,10 +7,11 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** Milestone 1 (desktop shell, SQLite project system and
-> Python IPC foundation) is implemented and verified on Windows 11. Media import,
-> AI analysis, the editor and export are the next milestones. The app never
-> displays mock results; unfinished features are not exposed as buttons.
+> **Status: early alpha.** Milestones 1 and 2 (desktop shell, project system,
+> Python IPC foundation, and local media import/playback) are implemented and
+> verified on Windows 11. AI analysis, the editor and export are the next
+> milestones. The app never displays mock results; unfinished features are not
+> exposed as buttons.
 
 ## Why ClipForge
 
@@ -44,23 +45,28 @@ Prerequisites: Windows 10/11 x64, Node 24+, Rust 1.98 MSVC, VS 2022 C++ build
 tools, Python 3.11+ (3.12 recommended for the full AI stack).
 
 ```powershell
-npm run setup   # installs desktop deps and creates the Python venv
+npm run setup   # deps, Python venv and the pinned LGPL FFmpeg build
 npm run dev     # launches Vite + Tauri
 npm run check   # typecheck, lint, Rust tests, Python tests
 ```
 
-No system `PATH` changes and no environment variables are required. The dev
-scripts locate the toolchains. See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+`npm run setup` downloads FFmpeg from a pinned URL and verifies its SHA-256 and
+LGPL configuration. Use `npm run setup:ffmpeg` to fetch it separately, or
+`scripts/setup-dev.ps1 -SkipMediaTools` to skip the download. FFmpeg binaries
+are git-ignored and never committed. No system `PATH` changes and no environment
+variables are required; the dev scripts locate the toolchains. See
+[`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Repository layout
 
 ```
 apps/desktop/           Tauri 2 + React 19 + TypeScript
-  src/                  dashboard, design system, API client
-  src-tauri/            Rust core, SQLite, process supervisor
+  src/                  dashboard, project workspace, design system, API client
+  src-tauri/            Rust core, SQLite, media engine, process supervisor
 services/ai-engine/     Python engine (JSONL protocol, AI pipeline)
+services/media-tools/   Downloaded FFmpeg/FFprobe (git-ignored)
 docs/                   architecture, privacy, security, dependencies
-scripts/                dev / setup / build automation
+scripts/                dev / setup / FFmpeg fetch / build automation
 PROJECT_STATUS.md       milestone tracking and known issues
 ```
 

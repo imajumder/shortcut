@@ -54,6 +54,11 @@ $python = Resolve-Python
 $env:CLIPFORGE_AI_ENGINE_DIR = $engineDir
 $env:CLIPFORGE_PYTHON = $python
 
+$ffmpegExe = Join-Path $root "services\media-tools\ffmpeg\bin\ffmpeg.exe"
+if (-not $env:CLIPFORGE_FFMPEG_DIR -and -not (Test-Path $ffmpegExe)) {
+    Write-Warning "FFmpeg is missing. Media import will fail until you run: npm run setup:ffmpeg"
+}
+
 if (-not (Test-Path (Join-Path $desktopDir "node_modules"))) {
     Write-Host "Installing desktop dependencies..." -ForegroundColor Cyan
     npm install --prefix $desktopDir

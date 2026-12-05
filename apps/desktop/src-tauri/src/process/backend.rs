@@ -520,7 +520,7 @@ fn resolve_development_command() -> AppResult<EngineCommand> {
 
     let engine_dir = engine_dir
         .canonicalize()
-        .map(|path| strip_verbatim_prefix(&path))
+        .map(|path| crate::filesystem::strip_verbatim_prefix(&path))
         .map_err(|_| {
             AppError::backend(format!(
                 "The AI engine source folder was not found at {}. Set CLIPFORGE_AI_ENGINE_DIR.",
@@ -569,16 +569,6 @@ fn resolve_development_command() -> AppResult<EngineCommand> {
         ],
         cwd: Some(engine_dir),
     })
-}
-
-/// Windows canonicalisation returns `\\?\C:\...`; Python and FFmpeg are happier
-/// with the normal form, so strip the verbatim prefix for child-process paths.
-fn strip_verbatim_prefix(path: &Path) -> PathBuf {
-    let raw = path.to_string_lossy();
-    match raw.strip_prefix(r"\\?\") {
-        Some(stripped) => PathBuf::from(stripped),
-        None => path.to_path_buf(),
-    }
 }
 
 #[cfg(not(debug_assertions))]

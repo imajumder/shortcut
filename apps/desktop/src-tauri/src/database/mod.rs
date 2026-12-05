@@ -1,8 +1,9 @@
+pub mod media;
 pub mod projects;
 pub mod schema;
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 
@@ -10,8 +11,11 @@ use crate::error::{AppError, AppResult};
 
 /// SQLite connection owned by the Rust core. The renderer never opens the
 /// database directly; all writes go through typed functions in this module.
+/// Cloning shares the same connection so blocking media work can move to a
+/// worker thread without borrowing Tauri state across an await point.
+#[derive(Clone)]
 pub struct Database {
-    connection: Mutex<Connection>,
+    connection: Arc<Mutex<Connection>>,
 }
 
 impl Database {
@@ -21,7 +25,7 @@ impl Database {
         schema::migrate(&mut connection)?;
 
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
         })
     }
 
@@ -30,7 +34,7 @@ impl Database {
         let mut connection = Connection::open_in_memory()?;
         schema::migrate(&mut connection)?;
         Ok(Self {
-            connection: Mutex::new(connection),
+            connection: Arc::new(Mutex::new(connection)),
         })
     }
 

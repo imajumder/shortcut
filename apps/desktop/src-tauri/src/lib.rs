@@ -3,6 +3,7 @@ mod commands;
 mod database;
 mod error;
 mod filesystem;
+mod media;
 mod paths;
 mod process;
 mod state;
@@ -86,6 +87,10 @@ pub fn run() {
             commands::projects::list_projects,
             commands::projects::reveal_project,
             commands::projects::reveal_app_path,
+            commands::media::get_media_capabilities,
+            commands::media::list_media,
+            commands::media::import_media,
+            commands::media::remove_media,
         ]);
 
     let app = builder

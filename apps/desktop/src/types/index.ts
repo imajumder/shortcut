@@ -1,4 +1,4 @@
-export type View = "dashboard" | "projects" | "settings";
+export type View = "dashboard" | "projects" | "project" | "settings";
 
 export type BackendState = "starting" | "online" | "offline" | "crashed";
 
@@ -83,6 +83,37 @@ export interface CreateProjectInput {
   name: string;
   description?: string;
   parentDirectory?: string;
+}
+
+export interface MediaFile {
+  id: string;
+  projectId: string;
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  videoCodec: string | null;
+  audioCodec: string | null;
+  container: string | null;
+  thumbnailPath: string | null;
+  previewSupported: boolean;
+  previewNote: string | null;
+  fileExists: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaCapabilities {
+  available: boolean;
+  ffmpegPath: string | null;
+  ffprobePath: string | null;
+  ffmpegVersion: string | null;
+  ffprobeVersion: string | null;
+  h264Mf: boolean;
+  error: string | null;
 }
 
 export interface ToastMessage {

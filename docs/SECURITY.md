@@ -23,6 +23,8 @@ Controls in place or planned:
 - Every IPC frame is schema-validated; stdout noise fails closed.
 - Tauri capabilities are allow-listed; the renderer has no shell or arbitrary
   filesystem plugin access.
+- Media playback uses Tauri's asset protocol with a runtime scope populated only
+  from database-derived paths; no renderer-supplied path is allow-listed.
 - Transcripts and model output are rendered as text, never as HTML.
 - Downloads (models) require HTTPS, pinned checksums and atomic activation.
 - No auto-execution of project files or downloaded content.

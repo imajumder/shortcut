@@ -11,6 +11,26 @@ const RESERVED_NAMES: &[&str] = &[
 
 const MAX_FOLDER_NAME: usize = 80;
 
+/// Windows canonicalisation returns `\\?\C:\...`. Strip that prefix for paths
+/// shown to users or handed to child processes that expect the normal form.
+pub fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    match raw.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => path.to_path_buf(),
+    }
+}
+
+/// Check that `candidate` really lives inside `base`, following symlinks when
+/// the file exists. Used before deleting generated files.
+pub fn is_path_within(base: &Path, candidate: &Path) -> bool {
+    let base = base.canonicalize().unwrap_or_else(|_| base.to_path_buf());
+    let candidate = candidate
+        .canonicalize()
+        .unwrap_or_else(|_| candidate.to_path_buf());
+    candidate.starts_with(base)
+}
+
 /// Turn a user-supplied project name into a safe Windows folder name.
 /// This never allows separators, traversal or reserved device names.
 pub fn sanitize_folder_name(raw: &str) -> String {
@@ -179,6 +199,32 @@ mod tests {
     fn truncates_long_names() {
         let name = "a".repeat(200);
         assert_eq!(sanitize_folder_name(&name).chars().count(), MAX_FOLDER_NAME);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_prefix() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\C:\Users\Test\Project")),
+            PathBuf::from(r"C:\Users\Test\Project")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"C:\Users\Test\Project")),
+            PathBuf::from(r"C:\Users\Test\Project")
+        );
+    }
+
+    #[test]
+    fn containment_check_rejects_escapes() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let base = temp.path().join("project");
+        fs::create_dir_all(&base).expect("base");
+        let inside = base.join("thumb.jpg");
+        fs::write(&inside, b"x").expect("inside");
+        let outside = temp.path().join("outside.jpg");
+        fs::write(&outside, b"x").expect("outside");
+
+        assert!(is_path_within(&base, &inside));
+        assert!(!is_path_within(&base, &outside));
     }
 
     #[test]

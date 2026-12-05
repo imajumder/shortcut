@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
+use super::now_rfc3339;
 use crate::database::{self, Project};
 use crate::error::{AppError, AppResult};
 use crate::filesystem;
@@ -30,10 +30,6 @@ struct ProjectManifest {
     created_at: String,
     updated_at: String,
     app_version: String,
-}
-
-fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn validate_name(raw: &str) -> AppResult<String> {
@@ -89,9 +85,9 @@ fn resolve_parent(raw: Option<&str>, default_root: &Path) -> AppResult<PathBuf> 
 }
 
 fn display_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    // Strip the verbatim prefix Windows adds after canonicalisation.
-    raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string()
+    filesystem::strip_verbatim_prefix(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[tauri::command]
@@ -277,7 +273,7 @@ mod tests {
         assert_eq!(manifest["schemaVersion"], 1);
 
         let stored = database
-            .with_connection(|connection| database::projects::list(connection))
+            .with_connection(database::projects::list)
             .expect("list");
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].id, project.id);

@@ -32,6 +32,11 @@ models/
 *.safetensors
 ClipForgeProjects/
 
+# Bundled media tools (downloaded and checksum-verified, never committed)
+services/media-tools/ffmpeg/
+services/media-tools/ffmpeg-staging/
+services/media-tools/downloads/
+
 # User media and renders
 *.mp4
 *.mkv

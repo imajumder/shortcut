@@ -3,6 +3,9 @@ import { api, toApiError } from "../services/api";
 import type {
   AppInfo,
   BackendStatus,
+  ClipDetail,
+  ClipOptions,
+  ClipSummary,
   CreateProjectInput,
   HighlightRecord,
   JobRecord,
@@ -13,6 +16,7 @@ import type {
   ToastMessage,
   TranscriptRecord,
   TranscriptionStatus,
+  UpdateClipInput,
   View,
 } from "../types";
 
@@ -59,6 +63,11 @@ interface AppStore {
   highlightsState: LoadState;
   highlightsError: string | null;
 
+  clips: ClipSummary[];
+  clipsState: LoadState;
+  clipsError: string | null;
+  clipOptions: ClipOptions | null;
+
   capabilities: SystemCapabilities | null;
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
@@ -87,6 +96,11 @@ interface AppStore {
   loadTranscript: (mediaId: string) => Promise<void>;
   loadScenes: (mediaId: string) => Promise<void>;
   loadHighlights: (mediaId: string) => Promise<void>;
+  loadClipOptions: () => Promise<void>;
+  loadClips: (projectId?: string) => Promise<void>;
+  createClipFromHighlight: (highlight: HighlightRecord) => Promise<ClipDetail | null>;
+  updateClip: (clipId: string, input: UpdateClipInput) => Promise<ClipDetail | null>;
+  deleteClip: (clipId: string) => Promise<boolean>;
   revealProject: (projectId: string) => Promise<void>;
   revealAppPath: (kind: "projects" | "data" | "logs" | "database") => Promise<void>;
   setBackendStatus: (status: BackendStatus) => void;
@@ -140,6 +154,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   highlightsForId: null,
   highlightsState: "idle",
   highlightsError: null,
+
+  clips: [],
+  clipsState: "idle",
+  clipsError: null,
+  clipOptions: null,
 
   capabilities: null,
   capabilitiesState: "idle",
@@ -244,8 +263,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
       highlightsForId: null,
       highlightsState: "idle",
       highlightsError: null,
+      clips: [],
+      clipsState: "idle",
+      clipsError: null,
     });
-    await Promise.all([get().loadMedia(projectId), get().loadJobs(projectId)]);
+    await Promise.all([
+      get().loadMedia(projectId),
+      get().loadJobs(projectId),
+      get().loadClips(projectId),
+      get().loadClipOptions(),
+    ]);
   },
 
   closeProject: () =>
@@ -266,6 +293,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       highlightsForId: null,
       highlightsState: "idle",
       highlightsError: null,
+      clips: [],
+      clipsState: "idle",
+      clipsError: null,
     }),
 
   loadMedia: async (projectId) => {
@@ -460,6 +490,117 @@ export const useAppStore = create<AppStore>((set, get) => ({
         highlightsState: "error",
         highlightsError: toApiError(error).message,
       });
+    }
+  },
+
+  loadClipOptions: async () => {
+    try {
+      const clipOptions = await api.getClipOptions();
+      set({ clipOptions });
+    } catch (error) {
+      set({ clipOptions: null });
+      get().pushToast({
+        kind: "error",
+        title: "Could not load clip options",
+        detail: toApiError(error).message,
+      });
+    }
+  },
+
+  loadClips: async (projectId) => {
+    const id = projectId ?? get().activeProjectId;
+    if (!id) return;
+
+    set({ clipsState: "loading", clipsError: null });
+    try {
+      const clips = await api.listClips(id);
+      if (get().activeProjectId !== id) return;
+      set({ clips, clipsState: "ready" });
+    } catch (error) {
+      if (get().activeProjectId !== id) return;
+      set({ clipsState: "error", clipsError: toApiError(error).message });
+    }
+  },
+
+  createClipFromHighlight: async (highlight) => {
+    const projectId = get().activeProjectId;
+    if (!projectId) return null;
+
+    try {
+      const clip = await api.createClip({
+        projectId,
+        mediaId: highlight.mediaId,
+        name: highlight.title,
+        title: highlight.title,
+        description: highlight.reason,
+        startMs: highlight.startMs,
+        endMs: highlight.endMs,
+      });
+      get().pushToast({
+        kind: "success",
+        title: "Clip created",
+        detail: "It references the source range; nothing was copied.",
+      });
+      void get().loadClips(projectId);
+      void get().loadProjects();
+      return clip;
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not create the clip",
+        detail: toApiError(error).message,
+      });
+      return null;
+    }
+  },
+
+  updateClip: async (clipId, input) => {
+    try {
+      const clip = await api.updateClip(clipId, input);
+      set((state) => ({
+        clips: state.clips.map((item) =>
+          item.id === clipId ? { ...item, ...clip } : item,
+        ),
+      }));
+      get().pushToast({
+        kind: "success",
+        title: "Clip saved",
+        detail: clip.name,
+      });
+      void get().loadProjects();
+      return clip;
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not save the clip",
+        detail: toApiError(error).message,
+      });
+      return null;
+    }
+  },
+
+  deleteClip: async (clipId) => {
+    try {
+      const deleted = await api.deleteClip(clipId);
+      if (deleted) {
+        set((state) => ({
+          clips: state.clips.filter((item) => item.id !== clipId),
+        }));
+        get().pushToast({
+          kind: "success",
+          title: "Clip deleted",
+          detail: "The source media was not changed.",
+        });
+        void get().loadProjects();
+      }
+      return deleted;
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not delete the clip",
+        detail: toApiError(error).message,
+      });
+      return false;
     }
   },
 

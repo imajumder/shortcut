@@ -7,12 +7,12 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** Milestones 1–6 (desktop shell, project system, Python
+> **Status: early alpha.** Milestones 1–7 (desktop shell, project system, Python
 > IPC foundation, local media import/playback, the background job engine, local
-> speech transcription, scene detection and explainable highlight scoring) are
-> implemented and verified on Windows 11. The editing engine and export are the
-> next milestones. The app never displays mock results; unfinished features are
-> not exposed as buttons.
+> speech transcription, scene detection, explainable highlight scoring and
+> non-destructive clip editing) are implemented and verified on Windows 11.
+> Rendering/export is the next milestone. The app never displays mock results;
+> unfinished features are not exposed as buttons.
 
 ## Why ClipForge
 

@@ -12,13 +12,16 @@ import {
   FolderOpen,
   Music,
   RefreshCw,
+  Scissors,
   Sparkles,
   Square,
   Trash2,
   Upload,
 } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
+import { api, toApiError } from "../services/api";
 import type {
+  ClipDetail,
   HighlightRecord,
   JobRecord,
   MediaFile,
@@ -34,6 +37,7 @@ import { Button } from "../components/common/Button";
 import { Card } from "../components/common/Card";
 import { EmptyState } from "../components/common/EmptyState";
 import { Modal } from "../components/common/Modal";
+import { ClipEditorModal } from "../components/clips/ClipEditorModal";
 
 const MEDIA_EXTENSIONS = [
   "mp4",
@@ -191,9 +195,11 @@ function JobStatusView({ job, label }: { job: JobRecord; label: string }) {
 function HighlightCard({
   highlight,
   onSeek,
+  onCreateClip,
 }: {
   highlight: HighlightRecord;
   onSeek: (ms: number) => void;
+  onCreateClip: (highlight: HighlightRecord) => void;
 }) {
   const breakdown = parseScores(highlight.scoresJson);
   const percent = Math.round(highlight.confidence * 100);
@@ -261,6 +267,14 @@ function HighlightCard({
         </span>
         <Button variant="ghost" size="sm" onClick={() => onSeek(highlight.startMs)}>
           Play
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<Scissors size={13} />}
+          onClick={() => onCreateClip(highlight)}
+        >
+          Clip
         </Button>
       </footer>
     </article>
@@ -444,11 +458,21 @@ export function ProjectDetail() {
   const highlightsState = useAppStore((state) => state.highlightsState);
   const highlightsError = useAppStore((state) => state.highlightsError);
   const loadHighlights = useAppStore((state) => state.loadHighlights);
+  const clips = useAppStore((state) => state.clips);
+  const clipsState = useAppStore((state) => state.clipsState);
+  const clipsError = useAppStore((state) => state.clipsError);
+  const clipOptions = useAppStore((state) => state.clipOptions);
+  const createClipFromHighlight = useAppStore(
+    (state) => state.createClipFromHighlight,
+  );
+  const updateClip = useAppStore((state) => state.updateClip);
+  const deleteClip = useAppStore((state) => state.deleteClip);
   const revealProject = useAppStore((state) => state.revealProject);
   const pushToast = useAppStore((state) => state.pushToast);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<MediaFile | null>(null);
+  const [editingClip, setEditingClip] = useState<ClipDetail | null>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -516,6 +540,25 @@ export function ProjectDetail() {
     void player.play().catch(() => {
       // Autoplay can be refused; the position is still updated.
     });
+  };
+
+  const playerTimeMs = (): number | null => {
+    const player =
+      viewerRef.current?.querySelector<HTMLMediaElement>("video, audio");
+    return player ? Math.round(player.currentTime * 1000) : null;
+  };
+
+  const openClip = async (clipId: string) => {
+    try {
+      const detail = await api.getClip(clipId);
+      setEditingClip(detail);
+    } catch (error) {
+      pushToast({
+        kind: "error",
+        title: "Could not open the clip",
+        detail: toApiError(error).message,
+      });
+    }
   };
 
   const handleImport = async () => {
@@ -1063,7 +1106,56 @@ export function ProjectDetail() {
                           key={highlight.id}
                           highlight={highlight}
                           onSeek={seekTo}
+                          onCreateClip={(item) =>
+                            void createClipFromHighlight(item)
+                          }
                         />
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="job-panel">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Clips</span>
+                      <p>
+                        Non-destructive edits that reference source ranges.
+                        Create one from a highlight, then adjust its segments.
+                      </p>
+                    </div>
+                  </div>
+
+                  {clipsError ? (
+                    <p className="job-status__error">{clipsError}</p>
+                  ) : null}
+
+                  {clipsState === "loading" && clips.length === 0 ? (
+                    <p className="job-panel__hint">Loading clips…</p>
+                  ) : clips.length === 0 ? (
+                    <p className="job-panel__hint">
+                      No clips yet. Use “Clip” on a highlight to start one.
+                    </p>
+                  ) : (
+                    <div className="clips-list">
+                      {clips.map((clip) => (
+                        <div className="clip-row" key={clip.id}>
+                          <div className="clip-row__main">
+                            <strong title={clip.name}>{clip.name}</strong>
+                            <span>
+                              {formatDuration(clip.totalDurationMs)} ·{" "}
+                              {clip.segmentCount} segment
+                              {clip.segmentCount === 1 ? "" : "s"}
+                            </span>
+                          </div>
+                          <span className="clip-row__tag">{clip.aspectRatio}</span>
+                          <Button
+                            size="sm"
+                            onClick={() => void openClip(clip.id)}
+                          >
+                            Edit
+                          </Button>
+                        </div>
                       ))}
                     </div>
                   )}
@@ -1123,6 +1215,19 @@ export function ProjectDetail() {
         </p>
         <code className="path-block">{pendingRemove?.path}</code>
       </Modal>
+
+      {editingClip ? (
+        <ClipEditorModal
+          key={editingClip.id}
+          clip={editingClip}
+          durationMs={selected?.durationMs ?? null}
+          options={clipOptions}
+          playerTimeMs={playerTimeMs}
+          onClose={() => setEditingClip(null)}
+          onSave={updateClip}
+          onDelete={deleteClip}
+        />
+      ) : null}
     </div>
   );
 }

@@ -3,6 +3,10 @@ import type {
   AppInfo,
   BackendPing,
   BackendStatus,
+  ClipDetail,
+  ClipOptions,
+  ClipSummary,
+  CreateClipInput,
   CreateProjectInput,
   HighlightRecord,
   JobRecord,
@@ -13,6 +17,7 @@ import type {
   SystemCapabilities,
   TranscriptRecord,
   TranscriptionStatus,
+  UpdateClipInput,
 } from "../types";
 /**
  * The only place the renderer talks to Tauri. Screens and stores call these
@@ -71,6 +76,22 @@ export const api = {
 
   listHighlights: (mediaId: string) =>
     invoke<HighlightRecord[]>("list_highlights", { mediaId }),
+
+  getClipOptions: () => invoke<ClipOptions>("get_clip_options"),
+
+  createClip: (input: CreateClipInput) =>
+    invoke<ClipDetail>("create_clip", { input }),
+
+  listClips: (projectId: string) =>
+    invoke<ClipSummary[]>("list_clips", { projectId }),
+
+  getClip: (clipId: string) => invoke<ClipDetail>("get_clip", { clipId }),
+
+  updateClip: (clipId: string, input: UpdateClipInput) =>
+    invoke<ClipDetail>("update_clip", { clipId, input }),
+
+  deleteClip: (clipId: string) =>
+    invoke<boolean>("delete_clip", { clipId }),
 };
 
 export class ApiError extends Error {

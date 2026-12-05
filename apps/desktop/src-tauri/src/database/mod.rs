@@ -1,3 +1,4 @@
+pub mod clips;
 pub mod highlights;
 pub mod jobs;
 pub mod media;

@@ -136,6 +136,14 @@ its normalised value, weight and points, and missing signals are listed rather
 than guessed. The UI shows the breakdown and the written reason. Weights live in
 `services/ai-engine/src/clipforge/jobs/highlights.py`.
 
+## Editing model
+
+A clip is an ordered list of source ranges, plus a name, title, description,
+aspect ratio and crop mode. It never copies media: creating or editing a clip
+writes only database rows, and deleting it removes the rows and nothing on disk.
+Segments may overlap or repeat on purpose; the clip duration is their sum.
+Rendering a clip into a file is Milestone 8.
+
 ## Frozen engine sidecar
 
 `npm run build:engine` produces

@@ -20,6 +20,8 @@ versions follow Semantic Versioning.
   frames, persisted scenes and a click-to-seek scene strip.
 - Milestone 6 highlight intelligence: explainable weighted scoring over speech,
   audio, wording and scene-cut signals with per-signal breakdowns and reasons.
+- Milestone 7 editing engine: non-destructive multi-segment clips with validated
+  fields, aspect ratio/crop settings, and a clip editor UI.
 - Rust core with SQLite project database, atomic `project.json`, project tree.
 - Supervised Python AI engine over versioned JSONL IPC (`clipforge.ipc/1`).
 - Dashboard, project workspace, project creation/listing, system capability and
@@ -74,12 +76,16 @@ versions follow Semantic Versioning.
 - Real highlight detection on a 24 s speech video: refused without a transcript,
   then 2 ranked candidates with all four signals, weights summing to 1,
   component points matching each confidence, and written reasons.
+- Real clip editing through the UI: a clip grew from 1 to 2 segments (0:05 →
+  0:15), persisted, then was deleted through the modal with the project count
+  returning to 0. Invalid ranges and out-of-bounds segments were rejected.
 
 ### Known limitations
 
-- Media import, playback, jobs, transcription, scene detection and highlight
-  scoring are implemented (Milestones 2–6). The editor and export are not
-  (Milestones 7–8). The UI does not pretend otherwise.
+- Media import, playback, jobs, transcription, scene detection, highlight
+  scoring and clip editing are implemented (Milestones 2–7). Rendering/export is
+  not (Milestone 8). The UI does not pretend otherwise.
+- Clips cannot be rendered yet; they are stored edits only.
 - Highlight scoring is deterministic heuristics over real signals, not a
   semantic model; there is no embedding-based relevance yet.
 - Scene thumbnails are capped at 200 per run and are approximate midpoint frames.

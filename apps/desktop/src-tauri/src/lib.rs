@@ -116,6 +116,12 @@ pub fn run() {
             commands::transcripts::get_transcription_status,
             commands::scenes::list_scenes,
             commands::highlights::list_highlights,
+            commands::clips::get_clip_options,
+            commands::clips::create_clip,
+            commands::clips::list_clips,
+            commands::clips::get_clip,
+            commands::clips::update_clip,
+            commands::clips::delete_clip,
         ]);
 
     let app = builder

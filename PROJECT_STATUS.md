@@ -1,6 +1,6 @@
 # Project status
 
-Last updated: 2026-12-05 (Milestone 6 complete)
+Last updated: 2026-12-05 (Milestone 7 complete)
 
 ## Milestones
 
@@ -12,7 +12,7 @@ Last updated: 2026-12-05 (Milestone 6 complete)
 | 4 | Transcription + audio | ✅ Complete | FFmpeg audio extraction, faster-whisper transcription, timestamped segments, stored transcripts |
 | 5 | Visual intelligence | ✅ Complete | PySceneDetect cut detection, sampled scene frames, scene strip UI |
 | 6 | Highlight intelligence | ✅ Complete | Explainable weighted scoring over speech, audio, wording and scene-cut signals |
-| 7 | Editing engine | ⬜ Not started | Gated on M2 timestamp/media stability |
+| 7 | Editing engine | ✅ Complete | Non-destructive multi-segment clips, aspect ratio/crop, validated edits |
 | 8 | Rendering | ⬜ Not started | FFmpeg pipeline + export presets |
 | 9 | Production packaging | ⬜ Not started | PyInstaller, FFmpeg bundle, NSIS, model manager |
 | 10 | Public release | ⬜ Not started | Docs, CI, release automation, demo assets |
@@ -337,6 +337,52 @@ Python 3.14.7, Whisper `tiny`, PySceneDetect 0.7.3, OpenCV 5.1.0.
   comparable; the reason text and bar labels say what was measured.
 - Only the top 10 candidates are kept per run, ranked by score.
 
+## Milestone 7 — complete
+
+Implemented:
+
+- [x] Non-destructive clips (`clips` + `clip_segments`): a clip references
+      source ranges and never copies or modifies the source file.
+- [x] Multi-segment clips with per-project listing, aggregate duration and
+      segment counts computed in SQL.
+- [x] Validated fields: name, title, description, aspect ratio (9:16, 4:5, 1:1,
+      16:9), crop mode (center, top, bottom), 1–50 segments, each ending after it
+      starts and inside the source duration.
+- [x] Transactional create/update/delete; updates replace all segments at once.
+- [x] Commands for options, create/list/get/update/delete, each refreshing the
+      project timestamp.
+- [x] UI: “Clip” on any highlight creates a clip; a Clips panel lists them; an
+      editor modal edits name/title/description/ratio/crop and segment times,
+      adds a segment from the current player position and deletes with a
+      two-step confirmation.
+
+### Verification performed (2026-12-05)
+
+Environment: Windows 11 (build 26300), Node 24.21, Rust 1.98.1 MSVC,
+Python 3.14.7.
+
+- `npm run check` equivalent: typecheck, ESLint, **70 Rust tests**, **45 Python
+  tests** pass; `cargo clippy --all-targets -- -D warnings` is clean.
+- Real UI run on a 20 s video: created a 5 s clip, opened it from the Clips
+  panel, added a segment from the player, saved, and the row updated from
+  “0:05 · 1 segment” to “0:15 · 2 segments”; deleting it through the modal
+  removed the row and the project clip count returned to 0.
+- Invalid input was rejected with real messages: reversed range →
+  “Every segment must end after it starts.”; past the media end → “A segment
+  extends past the end of the source file.”
+- Smoke project, rows and temp media were removed afterwards; no process remained.
+
+### Decisions and trade-offs
+
+- Segments may overlap or repeat on purpose: editors often build a clip from
+  disjoint moments. Total duration is the sum, not the union.
+- The source duration check allows 500 ms of slack because FFprobe durations and
+  frame timestamps can disagree by a frame.
+- Crop is stored as a mode now; the actual crop math belongs to the renderer
+  (M8), so the UI offers only modes the render step will implement.
+- The editor keeps segments as editable seconds with validation on save, so a
+  half-typed value never reaches the database.
+
 ## Known issues / risks
 
 - FFmpeg is verified on the dev machine but is not yet copied into the Tauri
@@ -376,8 +422,7 @@ Python 3.14.7, Whisper `tiny`, PySceneDetect 0.7.3, OpenCV 5.1.0.
 
 ## Next development steps
 
-1. Start M7 (editing engine), now that media and timestamps are stable: create
-   clips from highlight ranges, trim segments and persist edits.
-2. Keep every edit non-destructive: clips reference source ranges; the original
-   file is never modified.
-3. Then M8 rendering with the verified `h264_mf` export path.
+1. Start M8 (rendering): build the FFmpeg pipeline that turns a clip's segments
+   into one output file, using `h264_mf` for H.264 with aspect-ratio/crop.
+2. Record the codec and settings actually used per export in `export_jobs`.
+3. Then M9 packaging: bundle the engine, FFmpeg and installer.

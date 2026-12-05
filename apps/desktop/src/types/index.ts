@@ -190,6 +190,59 @@ export interface HighlightRecord {
   createdAt: string;
 }
 
+export interface ClipSegment {
+  seq: number;
+  startMs: number;
+  endMs: number;
+}
+
+export interface ClipSummary {
+  id: string;
+  projectId: string;
+  mediaId: string | null;
+  name: string;
+  title: string;
+  description: string;
+  aspectRatio: string;
+  cropMode: string;
+  status: string;
+  segmentCount: number;
+  totalDurationMs: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClipDetail extends ClipSummary {
+  segments: ClipSegment[];
+}
+
+export interface ClipOptions {
+  aspectRatios: string[];
+  cropModes: string[];
+  maxSegments: number;
+}
+
+export interface CreateClipInput {
+  projectId: string;
+  mediaId: string;
+  name: string;
+  title?: string;
+  description?: string;
+  aspectRatio?: string;
+  cropMode?: string;
+  startMs: number;
+  endMs: number;
+}
+
+export interface UpdateClipInput {
+  name: string;
+  title: string;
+  description: string;
+  aspectRatio: string;
+  cropMode: string;
+  segments: Array<{ startMs: number; endMs: number }>;
+}
+
 export interface ToastMessage {
   id: string;
   kind: "success" | "error" | "info";

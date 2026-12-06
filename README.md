@@ -1,19 +1,18 @@
 # Shortcut
 
-**Local-first AI video intelligence and automatic clipping for Windows.**
+**Local AI video intelligence and automatic clipping for Windows.**
 
 Shortcut turns long-form recordings into short-form clips without uploading
 your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-> **Status: early alpha.** All ten milestones are implemented and verified on
-> Windows 11: the desktop shell and project system, local media handling, the
-> job engine, transcription, scene detection, explainable highlight scoring,
-> non-destructive editing, captions, MP4 rendering, LLM-assisted ranking, the
-> one-click auto pipeline, packaging and release automation. The app never
-> displays mock results; unfinished features are not exposed as buttons.
-
+**Status: early alpha.** All ten milestones are implemented and verified on
+Windows 11: the desktop shell and project system, local media handling, the
+job engine, transcription, scene detection, explainable highlight scoring,
+non-destructive editing, captions, MP4 rendering, LLM-assisted ranking, the
+one-click auto pipeline, packaging and release automation. The app never
+displays mock results; unfinished features are not exposed as buttons.
 ## Why Shortcut
 
 - **Fully local.** No account, no cloud API, no telemetry. AI models run on your
@@ -40,8 +39,6 @@ flowchart TD
   Rust -->|argv only| FF[FFmpeg / FFprobe]
   Py --> Models[Local AI models]
 ```
-
-Details and trade-offs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Development
 
@@ -89,10 +86,3 @@ No media leaves your machine. See [`docs/PRIVACY.md`](docs/PRIVACY.md) and
 
 Source: MIT. FFmpeg, AI models and fonts are separate components with their own
 licenses; the release plan and audit are in [`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md).
-
-## Roadmap
-
-Milestone tracking lives in [`PROJECT_STATUS.md`](PROJECT_STATUS.md). Release
-steps are in [`docs/RELEASE.md`](docs/RELEASE.md). The intended 0.1.0 scope is:
-create a project, import a video, transcribe and analyze it locally, review
-highlights, trim a clip, add captions and export a finished vertical video.

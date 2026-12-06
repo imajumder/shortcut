@@ -1,8 +1,8 @@
-# ClipForge AI
+# Shortcut
 
 **Local-first AI video intelligence and automatic clipping for Windows.**
 
-ClipForge AI turns long-form recordings into short-form clips without uploading
+Shortcut turns long-form recordings into short-form clips without uploading
 your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
@@ -14,7 +14,7 @@ subtitles, and export for vertical or landscape platforms.
 > one-click auto pipeline, packaging and release automation. The app never
 > displays mock results; unfinished features are not exposed as buttons.
 
-## Why ClipForge
+## Why Shortcut
 
 - **Fully local.** No account, no cloud API, no telemetry. AI models run on your
   machine and are downloaded only when you ask.
@@ -26,6 +26,9 @@ subtitles, and export for vertical or landscape platforms.
   source timestamps; exports are new files.
 - **One installer.** The release bundles the app, AI engine, FFmpeg and SQLite.
   Users install nothing else.
+- **One click.** **Run everything** in a project transcribes, detects scenes,
+  scores and ranks highlights and drafts clips in a single pass, with the
+  blocking requirement named up front instead of failing mid-run.
 
 ## Architecture
 
@@ -43,9 +46,11 @@ Details and trade-offs: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 ## Development
 
 Prerequisites: Windows 10/11 x64, Node 24+, Rust 1.98 MSVC, VS 2022 C++ build
-tools, Python 3.11+ (3.12 recommended for the release build). Transcription uses
-a locally installed Whisper model under `%LOCALAPPDATA%\ClipForgeAI\models`; the
-in-app model downloader arrives with the model manager.
+tools, Python 3.11+ (3.12 recommended for the release build). Models are
+downloaded from **Settings → Models** into `%LOCALAPPDATA%\ClipForgeAI\models`:
+five Whisper speech models and four ranking models, plus any model already served
+by a local Ollama instance. Each row shows its size, memory needs and a hardware
+fit score for the current machine.
 
 ```powershell
 npm run setup         # deps, Python venv and the pinned LGPL FFmpeg build

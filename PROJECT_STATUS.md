@@ -43,7 +43,7 @@ Python 3.14.7, no CUDA device.
 - `npm run lint` — pass, no warnings.
 - `cargo clippy --all-targets -- -D warnings` — pass.
 - `npm run check` — 26 Rust tests and 9 Python tests pass.
-- `npm run dev` — Vite at `localhost:1420`, window titled "ClipForge AI",
+- `npm run dev` — Vite at `localhost:1420`, window titled "Shortcut",
   Python engine handshake `engine 0.1.0`, backend state `online`.
 - End-to-end through the real webview over Tauri IPC: `get_app_info`,
   `create_project`, `list_projects`, `get_backend_status`, `ping_backend` all
@@ -498,8 +498,8 @@ Implemented:
   engine sidecar and FFmpeg/FFprobe, the installed **release** app launched and
   its bundled engine completed the handshake, then the silent uninstall removed
   every installed file while `%LOCALAPPDATA%\ClipForgeAI` was preserved.
-- The NSIS installer build is being verified separately; see the build log in
-  the release notes. Do not publish until `docs/RELEASE.md` passes.
+- Every release must rebuild the installer and repeat the
+  `docs/RELEASE.md` checklist; a published installer is never reused.
 
 ### Decisions and trade-offs
 
@@ -528,9 +528,8 @@ Implemented:
 
 ## Known issues / risks
 
-- FFmpeg is verified on the dev machine but is not yet copied into the Tauri
-  resource bundle. Milestone 9 must bundle it, include its license/source offer,
-  and fail packaging if the GPL guard trips.
+- FFmpeg and the frozen engine are bundled by the release build; the packaging
+  guard still fails if the GPL check trips or a resource is missing.
 - Preview is limited to Chromium-supported containers/codecs. MKV/AVI/MPEG-4
   visual codecs currently show an explicit "no preview" note; preview transcoding
   is a later milestone.
@@ -544,15 +543,17 @@ Implemented:
   imported by the engine.
 - Scene thumbnails are capped at 200 per run, and a scene thumbnail is only an
   approximate midpoint frame (OpenCV seeks to the nearest decodable frame).
-- Only the Whisper `tiny` model is wired; there is no in-app model download yet,
-  so transcription is unavailable on a machine without a pre-installed model.
-- The frozen engine is built but not yet wired into the Tauri release bundle or
-  NSIS installer; release resolution already looks for `clipforge-engine.exe`
-  beside the app or in resources (M9).
+- The model catalog covers five Whisper speech models and four GGUF ranking
+  models, plus any model already pulled into a local Ollama server. Transcription
+  needs the selected Whisper model to be installed from Settings → Models; until
+  then the Transcribe button and "Run everything" explain what to install.
+- The frozen engine ships inside the installer resources; release builds fail
+  with an actionable error if `clipforge-engine.exe` is missing.
 - Jobs run one at a time; a long model job will delay queued jobs. A visible
   queue is planned with the analysis UI.
 - GPU is AMD Radeon 860M (no CUDA). This is intentional: CPU-first development.
-- NSIS packaging is still unproven (M9).
+- The NSIS installer is built and was verified by a silent install/uninstall;
+  it must be rebuilt and re-verified for every release.
 
 ## Architectural decisions (ADR summary)
 
@@ -565,7 +566,86 @@ Implemented:
 
 ## Next development steps
 
-1. Start M9 (production packaging): copy the frozen engine and FFmpeg into the
-   Tauri resources, configure the NSIS installer and add the model manager.
-2. Add subtitle authoring/burn-in on top of the render pipeline.
-3. Then M10: docs, CI, release automation and demo assets.
+1. Broaden the model manager beyond Whisper `tiny` (base/small and a CPU/GPU
+   choice) and add download resume.
+2. Add export presets beyond the fixed H.264/AAC 1080p-class target.
+3. Add preview transcoding for containers/codecs Chromium cannot decode.
+
+## Post-release pass — product rename, model selection, UI simplification
+
+Requested after 0.1.0 shipped: fewer surfaces, a neutral professional theme,
+working highlights/transcription, a one-click run, and a real model chooser.
+
+### Product
+
+- Renamed the product to **Shortcut** in the window title, sidebar, installer
+  (`Shortcut-Setup-x64.exe`) and docs. Installed identity is unchanged on
+  purpose: bundle identifier `ai.clipforge.desktop`, data in
+  `%LOCALAPPDATA%\ClipForgeAI`, projects in `Documents\ClipForgeProjects`,
+  the sidecar `clipforge-engine.exe`, the `clipforge.ipc/1` protocol and the
+  `CLIPFORGE_*` overrides keep existing installs and projects upgradeable.
+
+### Interface
+
+- Replaced the gradient hero/stat/engine-chip dashboard with one flat dark
+  theme (neutral greys, one accent, 3–6 px corners, no glows or gradients).
+  The whole stylesheet was rebuilt from the token block; dead hero/stat/
+  engine-chip rules were deleted.
+- Overview now opens on a **System check** card: AI engine, media tools,
+  speech model, highlight ranking, graphics and memory, each read from the
+  same backend calls the jobs use, with an action when something is missing.
+  The duplicate "AI engine" card and the bottom-left "ENGINE ONLINE" chip are
+  gone.
+- Project workspace has a **Run everything** band: it starts the full
+  pipeline, becomes Stop while it runs, and explains the blocker (no media,
+  missing speech model) instead of failing inside the engine.
+- Create-project modal keeps focus in the name field: the focus trap only
+  re-runs when the dialog opens, so typing can no longer bounce focus to the
+  close button.
+
+### Models, hardware and GPU
+
+- Settings → Models lists the catalog by category (speech, ranking), smallest
+  first, with size, RAM/VRAM requirements, licence and a per-model fit badge.
+  Speech and ranker choices are stored separately and drive the jobs.
+- Any model already pulled into a local Ollama server can be used for ranking
+  as `ollama:<name>`; it is only reported as available when the server
+  actually serves it.
+- `hardware.rs` probes CPU, RAM and GPU and scores each model against the
+  published requirements (RAM points, core points, GPU bonus). The badge shows
+  insufficient/marginal/good/excellent with the score, and a warning lists the
+  first failing requirement.
+- The Use GPU switch is honest: on this machine (AMD Radeon 860M, no CUDA) it
+  warns that there is no CUDA device and keeps processing on the CPU unless the
+  user insists; the engine also falls back to CPU if CUDA is requested without
+  the runtime.
+
+### Analysis fixes
+
+- `detect_highlights` no longer requires a transcript. Transcript segments are
+  optional, scene cuts are optional, and windows fall back to a 30 s grid over
+  `durationMs`. Missing signals are reported as missing instead of scoring
+  zero, and the weights renormalise over what exists.
+- Transcription takes an explicit `device` (`cpu` or `cuda`) and a silent CPU
+  retry, and the disabled state now names the model to install.
+
+### Verification
+
+- `npm run typecheck`, `npm run lint`, `vite build` — pass.
+- `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check` — pass.
+- `cargo test` — 106 passed.
+- `pytest` — 53 passed.
+- The engine was driven over the real JSONL protocol with an audio-only file
+  (no transcript, no models installed) and returned ranked candidates.
+- Model fit scores now discount large models on CPU-only machines, so the
+  rating orders the list instead of showing 100/100 everywhere.
+- The Media engine panel shows compact versions (`8.1.4`) and drops the raw
+  binary paths and FFmpeg copyright banner.
+- Window sizing: the configured size is now an upper bound. On launch the app
+  clamps itself to 92% of the monitor and recentres, so a 1440x900 request on a
+  150% 1920x1200 desktop no longer opens with its edges off-screen.
+- Installer rebuilt and verified again with a silent install, launch and
+  silent uninstall: 294 files installed for the temp folder, the app opened on
+  the Shortcut Overview with the engine online and FFmpeg detected, and the
+  uninstall removed every installed file while `%LOCALAPPDATA%\ClipForgeAI`
+  and the projects folder were preserved.

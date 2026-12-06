@@ -10,12 +10,15 @@ import type {
   CreateClipInput,
   CreateProjectInput,
   ExportRecord,
+  HardwareProfile,
   HighlightRecord,
   JobRecord,
   LlmStatus,
   MediaCapabilities,
   MediaFile,
+  ModelPreferences,
   ModelStatus,
+  OllamaStatus,
   PipelineRecord,
   Project,
   SceneItem,
@@ -121,6 +124,21 @@ export const api = {
 
   removeModel: (modelId: string) =>
     invoke<ModelStatus>("remove_model", { modelId }),
+
+  getModelPreferences: () =>
+    invoke<ModelPreferences>("get_model_preferences"),
+
+  setSpeechModel: (modelId: string) =>
+    invoke<void>("set_speech_model", { modelId }),
+
+  setRankerModel: (modelId: string) =>
+    invoke<void>("set_ranker_model", { modelId }),
+
+  setUseGpu: (enabled: boolean) => invoke<void>("set_use_gpu", { enabled }),
+
+  getHardwareProfile: () => invoke<HardwareProfile>("get_hardware_profile"),
+
+  listOllamaModels: () => invoke<OllamaStatus>("list_ollama_models"),
 
   getClipCaptions: (clipId: string) =>
     invoke<SubtitleRecord | null>("get_clip_captions", { clipId }),

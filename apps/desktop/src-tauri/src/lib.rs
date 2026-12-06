@@ -5,9 +5,11 @@ mod commands;
 mod database;
 mod error;
 mod filesystem;
+mod hardware;
 mod jobs;
 mod media;
 mod models;
+mod ollama;
 mod paths;
 mod pipelines;
 mod process;
@@ -28,14 +30,60 @@ use process::BackendManager;
 use render::ExportManager;
 use state::AppState;
 
+/// Keep the window inside the screen. A 1440x900 window is larger than a
+/// 1920x1200 desktop at 150% scaling, and the OS does not shrink it for us, so
+/// the right and bottom edges would sit off-screen. The configured size is an
+/// upper bound, not a promise.
+fn fit_window_to_screen(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(Some(monitor)) = window.current_monitor() else {
+        return;
+    };
+    let (Ok(outer), Ok(inner)) = (window.outer_size(), window.inner_size()) else {
+        return;
+    };
+    if outer.width == 0 || outer.height == 0 {
+        return;
+    }
+
+    let scale = monitor.scale_factor().max(1.0);
+    let area = monitor.work_area().size;
+    // Leave a margin so the frame never touches the edge of the desktop.
+    let max_outer_width = f64::from(area.width) * 0.92;
+    let max_outer_height = f64::from(area.height) * 0.92;
+
+    // "set_size" sets the client area, so account for the title bar and borders.
+    let frame_width = f64::from(outer.width.saturating_sub(inner.width));
+    let frame_height = f64::from(outer.height.saturating_sub(inner.height));
+    let outer_width = f64::from(outer.width);
+    let outer_height = f64::from(outer.height);
+
+    let width = ((outer_width.min(max_outer_width) - frame_width) / scale).max(880.0);
+    let height = ((outer_height.min(max_outer_height) - frame_height) / scale).max(600.0);
+    let fits = (width * scale + frame_width - outer_width).abs() < 2.0
+        && (height * scale + frame_height - outer_height).abs() < 2.0;
+    if fits {
+        return;
+    }
+
+    if window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .is_ok()
+    {
+        let _ = window.center();
+    }
+}
+
 pub fn run() {
     let paths = AppPaths::resolve().unwrap_or_else(|error| {
-        panic!("ClipForge could not initialise application storage: {error}")
+        panic!("Shortcut could not initialise application storage: {error}")
     });
 
     let database = Database::open(&paths.database_path).unwrap_or_else(|error| {
         panic!(
-            "ClipForge could not open its project database at {}: {error}",
+            "Shortcut could not open its project database at {}: {error}",
             paths.database_path.display()
         )
     });
@@ -58,6 +106,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
+            fit_window_to_screen(app.handle());
+
             let backend = Arc::new(BackendManager::new(app.handle().clone()));
             if let Err(error) = backend.start() {
                 log::warn!("The AI engine could not be started at launch: {error}");
@@ -128,7 +178,7 @@ pub fn run() {
                 pipelines,
             });
 
-            log::info!("ClipForge AI {} started.", env!("CARGO_PKG_VERSION"));
+            log::info!("Shortcut {} started.", env!("CARGO_PKG_VERSION"));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -165,6 +215,12 @@ pub fn run() {
             commands::models::install_model,
             commands::models::cancel_model_install,
             commands::models::remove_model,
+            commands::models::get_model_preferences,
+            commands::models::set_speech_model,
+            commands::models::set_ranker_model,
+            commands::models::set_use_gpu,
+            commands::models::get_hardware_profile,
+            commands::models::list_ollama_models,
             commands::subtitles::get_clip_captions,
             commands::subtitles::generate_clip_captions,
             commands::subtitles::save_clip_captions,
@@ -180,7 +236,7 @@ pub fn run() {
 
     let app = builder
         .build(tauri::generate_context!())
-        .expect("ClipForge failed to build the desktop application");
+        .expect("Shortcut failed to build the desktop application");
 
     app.run(|app_handle, event| {
         if matches!(event, RunEvent::Exit) {

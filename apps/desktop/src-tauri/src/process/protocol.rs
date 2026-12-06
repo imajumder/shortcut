@@ -109,7 +109,7 @@ mod tests {
             "type": "response",
             "id": "abc",
             "ok": true,
-            "result": {"engineVersion": "0.1.0"}
+            "result": {"engineVersion": "0.1.1"}
         })
         .to_string();
 
@@ -117,7 +117,7 @@ mod tests {
             IncomingMessage::Response { id, ok, result, .. } => {
                 assert_eq!(id, "abc");
                 assert!(ok);
-                assert_eq!(result["engineVersion"], "0.1.0");
+                assert_eq!(result["engineVersion"], "0.1.1");
             }
             other => panic!("unexpected message: {other:?}"),
         }

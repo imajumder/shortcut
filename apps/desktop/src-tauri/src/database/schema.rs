@@ -15,7 +15,7 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
 
     if version > SCHEMA_VERSION {
         return Err(crate::error::AppError::conflict(format!(
-            "This project database was created by a newer ClipForge version (schema {version}). Update ClipForge AI to open it."
+            "This project database was created by a newer Shortcut version (schema {version}). Update Shortcut to open it."
         )));
     }
 

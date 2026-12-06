@@ -22,20 +22,20 @@ This fetches and verifies FFmpeg, freezes the engine, and builds the NSIS
 installer. The result is:
 
 ```
-apps/desktop/src-tauri/target/release/bundle/nsis/ClipForge-AI-Setup-x64.exe
+apps/desktop/src-tauri/target/release/bundle/nsis/Shortcut-Setup-x64.exe
 ```
 
 ## 3. Verify the installer
 
 - [ ] Silent install into a temporary folder:
-      `ClipForge-AI-Setup-x64.exe /S /D=C:\Temp\ClipForgeAI`
-- [ ] The installed folder contains `ClipForge AI.exe`, the engine sidecar
+      `Shortcut-Setup-x64.exe /S /D=C:\Temp\Shortcut`
+- [ ] The installed folder contains `Shortcut.exe`, the engine sidecar
       folder and the `ffmpeg` resources.
 - [ ] Launching the installed app starts the engine (check the log).
 - [ ] The uninstaller removes the installation and leaves
       `%LOCALAPPDATA%\ClipForgeAI` and the projects folder intact.
 - [ ] Record the installer SHA-256:
-      `Get-FileHash ClipForge-AI-Setup-x64.exe -Algorithm SHA256`.
+      `Get-FileHash Shortcut-Setup-x64.exe -Algorithm SHA256`.
 
 ## 4. Licensing
 

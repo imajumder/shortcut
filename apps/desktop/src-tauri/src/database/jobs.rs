@@ -180,7 +180,7 @@ pub fn recover_interrupted(connection: &Connection, now: &str) -> AppResult<usiz
     let changed = connection.execute(
         "UPDATE analysis_jobs
          SET status = 'failed',
-             error_message = 'ClipForge stopped before this job finished. Run it again.',
+             error_message = 'Shortcut stopped before this job finished. Run it again.',
              finished_at = ?1,
              updated_at = ?1
          WHERE status IN ('queued', 'running')",

@@ -1,4 +1,4 @@
-"""ClipForge AI engine process loop.
+"""Shortcut engine process loop.
 
 Contract:
 - stdin: one JSON request per line.
@@ -105,7 +105,7 @@ def handle_line(line: str, router: Router) -> tuple[Response | None, bool]:
         return Response(
             id=request.id,
             ok=True,
-            result={"message": "ClipForge AI engine shutting down."},
+            result={"message": "Shortcut engine shutting down."},
         ), True
 
     try:
@@ -174,7 +174,7 @@ def main() -> int:
     sys.stdin.reconfigure(encoding="utf-8", errors="strict")  # type: ignore[attr-defined]
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[attr-defined]
 
-    logger.info("ClipForge AI engine %s ready (pid %s).", __version__, os.getpid())
+    logger.info("Shortcut engine %s ready (pid %s).", __version__, os.getpid())
     return serve(sys.stdin, sys.stdout)
 
 

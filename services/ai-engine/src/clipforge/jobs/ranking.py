@@ -27,6 +27,8 @@ MAX_SUMMARY = 200
 MAX_REASON = 180
 MAX_TOKENS = 700
 MODEL_NAME = "qwen2.5-1.5b-instruct"
+OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
+OLLAMA_TIMEOUT = 600.0
 
 _MODEL_CACHE: dict[str, Any] = {}
 _MODEL_LOCK = threading.Lock()
@@ -197,25 +199,86 @@ def _load_model(path: str) -> Any:
         return model
 
 
+def _require_backend(params: dict[str, Any]) -> str:
+    backend = params.get("backend", "gguf")
+    if backend not in ("gguf", "ollama"):
+        raise JobError("backend must be 'gguf' or 'ollama'.")
+    return backend
+
+
+def _ollama_model_name(params: dict[str, Any]) -> str:
+    raw = params.get("modelName")
+    if not isinstance(raw, str) or not raw.strip():
+        raise JobError("No Ollama model was selected.")
+    return raw.strip()
+
+
+def _generate_ollama(ctx: JobContext, name: str, prompt: str) -> str:
+    """Ask a local Ollama server for the ranking. Read-only, no pulls."""
+    import json as _json  # noqa: PLC0415 - stdlib, kept local for symmetry
+    import urllib.error  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    payload = _json.dumps(
+        {
+            "model": name,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": False,
+            "options": {"temperature": 0.2, "num_predict": MAX_TOKENS},
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        OLLAMA_CHAT_URL,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    ctx.progress(0.2, "ranking with Ollama")
+    try:
+        with urllib.request.urlopen(request, timeout=OLLAMA_TIMEOUT) as response:
+            body = _json.loads(response.read().decode("utf-8"))
+    except urllib.error.URLError as error:
+        raise JobError(f"Ollama is not reachable on this PC: {error}") from error
+    except (ValueError, OSError) as error:
+        raise JobError(f"Ollama returned an unexpected answer: {error}") from error
+
+    ctx.check_cancelled()
+    message = body.get("message") if isinstance(body, dict) else None
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        raise JobError("Ollama returned an empty answer.")
+    return content
+
+
 def rank(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
-    model_path = _require_model(params)
+    backend = _require_backend(params)
     candidates = _require_candidates(params)
     max_selected = _require_max_selected(params)
-
-    ctx.progress(0.02, "loading model")
-    model = _load_model(str(model_path))
-    ctx.check_cancelled()
-
     prompt = build_prompt(candidates, max_selected)
-    response_text = _generate(ctx, model, prompt)
-    ctx.check_cancelled()
 
+    if backend == "ollama":
+        name = _ollama_model_name(params)
+        response_text = _generate_ollama(ctx, name, prompt)
+        model_label = f"ollama:{name}"
+    else:
+        model_path = _require_model(params)
+        ctx.progress(0.02, "loading model")
+        model = _load_model(str(model_path))
+        ctx.check_cancelled()
+        response_text = _generate(ctx, model, prompt)
+        model_label = MODEL_NAME
+
+    ctx.check_cancelled()
     ctx.progress(0.97, "validating")
     ranking = parse_ranking(response_text, len(candidates), max_selected)
     ctx.progress(1.0, "done")
     return {
         "ranking": ranking,
-        "model": MODEL_NAME,
+        "model": model_label,
         "candidateCount": len(candidates),
     }
 
@@ -263,8 +326,12 @@ def register(manager: Any) -> None:
 
 
 def _prepare() -> None:
-    """Import native libraries on the protocol thread (see JobDefinition.prepare)."""
+    """Import native libraries on the protocol thread (see JobDefinition.prepare).
+
+    Import failures are not fatal here: an Ollama backend does not need
+    llama.cpp, and the GGUF path reports a precise error when it tries to load.
+    """
     try:
         import llama_cpp  # noqa: F401, PLC0415
-    except ImportError as error:
-        raise JobError(f"Local ranking is unavailable: {error}") from error
+    except ImportError:
+        pass

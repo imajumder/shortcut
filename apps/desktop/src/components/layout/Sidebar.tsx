@@ -5,7 +5,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
-import { StatusDot } from "../common/StatusDot";
 import type { View } from "../../types";
 
 const NAV_ITEMS: Array<{ view: View; label: string; icon: LucideIcon }> = [
@@ -17,7 +16,6 @@ const NAV_ITEMS: Array<{ view: View; label: string; icon: LucideIcon }> = [
 export function Sidebar() {
   const view = useAppStore((state) => state.view);
   const setView = useAppStore((state) => state.setView);
-  const backend = useAppStore((state) => state.backend);
   const appInfo = useAppStore((state) => state.appInfo);
 
   return (
@@ -25,14 +23,11 @@ export function Sidebar() {
       <button
         className="brand"
         onClick={() => setView("dashboard")}
-        aria-label="ClipForge AI home"
+        aria-label="Shortcut home"
         type="button"
       >
         <img src="/clipforge-mark.svg" alt="" className="brand__mark" />
-        <span className="brand__text">
-          <span className="brand__name">ClipForge</span>
-          <span className="brand__badge">ALPHA</span>
-        </span>
+        <span className="brand__name">Shortcut</span>
       </button>
 
       <nav className="nav" aria-label="Main navigation">
@@ -60,17 +55,8 @@ export function Sidebar() {
       <div className="sidebar__spacer" />
 
       <div className="sidebar__footer">
-        <div className="engine-chip">
-          <div className="engine-chip__row">
-            <StatusDot state={backend?.state ?? "offline"} />
-          </div>
-          <span className="engine-chip__meta">
-            Local AI engine · v{appInfo?.version ?? "0.1.0"}
-          </span>
-        </div>
-        <p className="sidebar__privacy">
-          Your media stays on this computer.
-        </p>
+        <p className="sidebar__privacy">Your media stays on this computer.</p>
+        <span className="sidebar__version">Version {appInfo?.version ?? "0.1.1"}</span>
       </div>
     </aside>
   );

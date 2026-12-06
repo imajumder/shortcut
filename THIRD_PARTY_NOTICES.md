@@ -1,6 +1,6 @@
 # Third-party notices
 
-ClipForge AI source is MIT licensed (see `LICENSE`). It includes or is
+Shortcut source is MIT licensed (see `LICENSE`). It includes or is
 distributed with the components below. This file is a summary for the
 repository; the release build must also ship the full license texts.
 

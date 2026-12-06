@@ -644,7 +644,7 @@ fn resolve_release_command(app: &AppHandle) -> AppResult<EngineCommand> {
         .find(|candidate| candidate.exists())
         .ok_or_else(|| {
             AppError::backend(
-                "The packaged AI engine was not found. Reinstall ClipForge AI or repair the installation.",
+                "The packaged AI engine was not found. Reinstall Shortcut or repair the installation.",
             )
         })?;
 

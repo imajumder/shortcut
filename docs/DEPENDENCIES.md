@@ -5,7 +5,7 @@ This is engineering guidance, not legal advice.
 
 ## 1. Project license
 
-ClipForge AI source is **MIT**. MIT is compatible with all dependencies below
+Shortcut source is **MIT**. MIT is compatible with all dependencies below
 when they are aggregated as separate components. Copyleft components (FFmpeg
 GPL builds, if ever used) must remain separable and their licenses/source offers
 must be included. We intentionally avoid linking GPL libraries into the app.
@@ -48,7 +48,7 @@ must be included. We intentionally avoid linking GPL libraries into the app.
 FFmpeg is **not MIT**. Builds are LGPL-2.1+ by default; enabling GPL components
 (`libx264`, `libx265`, some filters) makes the whole binary GPL.
 
-Plan for ClipForge 1.0:
+Plan for Shortcut 1.0:
 
 - Ship an **LGPL** FFmpeg/FFprobe build (BtbN `win64-lgpl` or a self-built
   LGPL configuration).
@@ -145,7 +145,7 @@ Before publishing `v0.1.0`:
   4.9.2, onnxruntime, numpy 2.5.5) installs and transcribes there too. The engine
   still targets **Python 3.12** for the packaged release.
 - faster-whisper 1.2.1 calls PyAV's container opener with a `metadata_errors`
-  argument that PyAV 19 removed. ClipForge never uses that path: FFmpeg extracts
+  argument that PyAV 19 removed. Shortcut never uses that path: FFmpeg extracts
   the audio and faster-whisper receives a float32 array. If a future dependency
   needs faster-whisper's own file decoding, PyAV must be pinned below 19.
 - FFmpeg is pinned and verified for development in `services/media-tools/ffmpeg`

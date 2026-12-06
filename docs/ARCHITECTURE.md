@@ -1,12 +1,12 @@
-# ClipForge AI — Architecture
+# Shortcut — Architecture
 
-Status: Milestone 1 foundation. This document describes the decisions that are
-implemented today and the ones deliberately deferred, so future milestones have
+Status: Milestones 1–10 implemented. This document describes the decisions that
+are implemented today and the ones deliberately deferred, so future changes have
 a fixed reference.
 
 ## 1. Product boundary
 
-ClipForge AI is a **local-first Windows desktop application**. The mandatory
+Shortcut is a **local-first Windows desktop application**. The mandatory
 path is: install → create project → import local video → analyze on CPU →
 review highlights → edit → export. No account, cloud API, telemetry, or
 environment variable is required on a user machine.
@@ -174,19 +174,40 @@ recovery fallback if the central database is lost.
 Package layout (`services/ai-engine/src/clipforge`):
 
 ```
-api/            request dispatch (method registry)
-core/           logging, capabilities, config
+main.py         protocol loop, stdout frame writer, shutdown
+api/router.py   request dispatch (method registry)
+core/           logging, capability probe
 protocol/       envelope models + validation
-transcription/  faster-whisper adapter (M4)
-vision/         PySceneDetect, frame sampling, quality (M5)
-highlights/     segmentation + candidates (M6)
-scoring/        explainable weighted scoring (M6)
-embeddings/     semantic similarity (M6)
-jobs/           worker pool, progress events, cancellation (M3/M4)
-models/         model registry + checksum downloader (M9)
-rendering/      render plan generation (M8)
-utils/          time, files
+jobs/           worker pool, progress events, cancellation
+  fingerprint.py    streamed SHA-256 + container detection
+  transcription.py  faster-whisper adapter
+  scenes.py         PySceneDetect cuts + frame sampling
+  highlights.py     segmentation + explainable scoring
+  ranking.py        optional local LLM re-ranking
 ```
+
+Model files are managed by the Rust core (`models/`), which owns the pinned
+manifest, checksum-verified downloads and the install marker; the engine only
+receives an absolute path to a model that is already installed.
+
+Model selection (Settings → Models) is stored as two settings, `model.speech`
+and `model.ranker`, plus `model.use_gpu`. The speech choice is a catalog id;
+the ranker choice is either a catalog id (a locally installed GGUF) or
+`ollama:<name>` for a model served by a local Ollama instance. Ranking is best
+effort: if the chosen backend is missing, highlights keep the heuristic order
+and the pipeline logs a warning instead of failing.
+
+`hardware.rs` probes the CPU, RAM and GPU once per process and scores each
+catalog model against the requirements published in the manifest (RAM,
+threads, VRAM). The score drives the per-model fit badge and the GPU warning;
+nothing is guessed from a vendor name. GPU transcription is requested only when
+the user enabled it *and* a CUDA GPU was actually detected; otherwise the engine
+receives `device: "cpu"`.
+
+Highlight detection no longer requires a transcript. Without one it builds
+windows from scene boundaries or a fixed 30 s grid over `durationMs` and scores
+them on audio energy, marking speech, wording and visual signals as missing
+rather than inventing values.
 
 Rules:
 

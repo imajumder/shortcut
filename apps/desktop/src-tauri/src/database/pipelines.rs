@@ -178,7 +178,7 @@ pub fn recover_interrupted(connection: &Connection, now: &str) -> AppResult<usiz
     let changed = connection.execute(
         "UPDATE pipeline_runs
          SET status = 'failed',
-             error_message = 'ClipForge stopped before this run finished. Start it again.',
+             error_message = 'Shortcut stopped before this run finished. Start it again.',
              finished_at = ?1,
              updated_at = ?1
          WHERE status = 'running'",

@@ -7,7 +7,7 @@ the version, Windows build, reproduction steps and any relevant log excerpt.
 
 ## Threat model
 
-ClipForge processes untrusted media files and untrusted text (transcripts,
+Shortcut processes untrusted media files and untrusted text (transcripts,
 embedded metadata, model output). It runs with the privileges of the logged-in
 user; it does not require administrator rights.
 

@@ -4,6 +4,12 @@ use crate::error::AppResult;
 
 /// Typed access to the `application_settings` key/value table.
 pub const LLM_RANKING_ENABLED: &str = "llm_ranking_enabled";
+/// Selected speech (Whisper) model id.
+pub const SPEECH_MODEL: &str = "model.speech";
+/// Selected ranking model: a catalog id, or `ollama:<name>`.
+pub const RANKER_MODEL: &str = "model.ranker";
+/// Whether the user asked for GPU processing where it is supported.
+pub const USE_GPU: &str = "model.use_gpu";
 
 pub fn get(connection: &Connection, key: &str) -> AppResult<Option<String>> {
     let value = connection

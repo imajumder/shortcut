@@ -96,7 +96,7 @@ def test_transcribe_returns_real_segments_and_monotonic_progress(
     monkeypatch.setattr(
         transcription,
         "_load_model",
-        lambda _: FakeModel(
+        lambda _path, device="cpu": FakeModel(
             [
                 FakeSegment(0.0, 2.0, " Hello there."),
                 FakeSegment(2.0, 6.0, " General Kenobi."),
@@ -152,7 +152,7 @@ def test_transcribe_is_cancellable_between_segments(
     monkeypatch.setattr(
         transcription,
         "_load_model",
-        lambda _: FakeModel(
+        lambda _path, device="cpu": FakeModel(
             [
                 FakeSegment(0.0, 2.0, " one"),
                 FakeSegment(2.0, 4.0, " two"),

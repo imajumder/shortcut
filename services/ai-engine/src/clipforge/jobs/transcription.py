@@ -47,11 +47,13 @@ def read_wav(path: Path) -> tuple[Any, float]:
     return samples, duration
 
 
-def _load_model(model_path: str) -> Any:
+def _load_model(model_path: str, device: str = "cpu") -> Any:
     """Import and load faster-whisper lazily.
 
     Kept as a module function so tests can substitute a fake model without the
-    real package or weights.
+    real package or weights. `device` is validated by the caller and is either
+    "cpu" or "cuda"; CUDA falls back to the CPU when the runtime is missing so a
+    GPU request never turns into a failed job.
     """
     try:
         from faster_whisper import WhisperModel  # noqa: PLC0415 - heavy optional import
@@ -59,6 +61,12 @@ def _load_model(model_path: str) -> Any:
         raise JobError(
             "Speech recognition is unavailable: faster-whisper is not installed."
         ) from error
+
+    if device == "cuda":
+        try:
+            return WhisperModel(model_path, device="cuda", compute_type="float16")
+        except Exception:  # noqa: BLE001 - fall back to the CPU below
+            pass
 
     try:
         return WhisperModel(model_path, device="cpu", compute_type="int8")
@@ -103,9 +111,12 @@ def transcribe(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     language = params.get("language")
     if language is not None and not isinstance(language, str):
         raise JobError("language must be a string when provided.")
+    device = params.get("device", "cpu")
+    if device not in ("cpu", "cuda"):
+        raise JobError("device must be 'cpu' or 'cuda'.")
 
     ctx.progress(0.02, "loading model")
-    model = _load_model(str(model_path))
+    model = _load_model(str(model_path), device)
     ctx.check_cancelled()
 
     samples, decoded_duration = read_wav(audio_path)

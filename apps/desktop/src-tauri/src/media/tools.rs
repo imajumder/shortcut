@@ -43,7 +43,7 @@ impl ToolPaths {
         }
 
         Err(AppError::not_found(
-            "FFmpeg was not found. Run `npm run setup:ffmpeg` (development) or reinstall ClipForge AI. You can also set CLIPFORGE_FFMPEG_DIR to the folder containing ffmpeg.exe.",
+            "FFmpeg was not found. Run `npm run setup:ffmpeg` (development) or reinstall Shortcut. You can also set CLIPFORGE_FFMPEG_DIR to the folder containing ffmpeg.exe.",
         ))
     }
 }
@@ -122,7 +122,7 @@ pub fn run_captured(program: &Path, args: &[OsString], timeout: Duration) -> App
 
     let mut child = command.spawn().map_err(|error| {
         AppError::not_found(format!(
-            "Could not start {}: {error}. Reinstall ClipForge AI or run `npm run setup:ffmpeg`.",
+            "Could not start {}: {error}. Reinstall Shortcut or run `npm run setup:ffmpeg`.",
             program.display()
         ))
     })?;

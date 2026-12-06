@@ -45,13 +45,11 @@ const HIGHLIGHT_SIGNALS: &[&str] = &["speech", "audio", "lexical", "visual"];
 /// this many for the refined list.
 const LLM_SHORTLIST: usize = 10;
 const LLM_MAX_SELECTED: usize = 3;
-const LLM_MODEL_FILE: &str = "qwen2.5-1.5b-instruct-q4_k_m.gguf";
+/// Prefix used in settings when an Ollama model is selected.
+const OLLAMA_PREFIX: &str = "ollama:";
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(20);
 const UPDATED_EVENT: &str = "job://updated";
-/// The only Whisper model size wired for Milestone 4. The model manager (M9)
-/// will make this a user choice with verified downloads.
-const WHISPER_MODEL: &str = "tiny";
 
 fn is_terminal(status: &str) -> bool {
     matches!(status, STATUS_COMPLETED | STATUS_FAILED | STATUS_CANCELLED)
@@ -59,6 +57,14 @@ fn is_terminal(status: &str) -> bool {
 
 /// Called after a job reaches a terminal state, with the persisted record.
 pub type JobTerminalHook = Arc<dyn Fn(&JobRecord) + Send + Sync>;
+
+/// Where the ranking model lives: a verified GGUF file, or a local Ollama
+/// server the user already runs.
+#[derive(Debug, Clone)]
+enum RankingBackend {
+    Local(PathBuf),
+    Ollama(String),
+}
 
 /// What the worker must do before the engine can start the job.
 enum JobPlan {
@@ -84,7 +90,7 @@ enum JobPlan {
     },
     RankHighlights {
         candidates: Value,
-        model: PathBuf,
+        model: RankingBackend,
     },
 }
 
@@ -411,62 +417,146 @@ impl JobManager {
             .with_connection(|connection| job_store::list_by_project(connection, project_id))
     }
 
+    /// The speech model the user selected, falling back to the default when
+    /// the stored choice no longer exists.
+    pub fn selected_speech_model(&self) -> &'static crate::models::ModelDefinition {
+        self.selected_model(
+            settings::SPEECH_MODEL,
+            crate::models::DEFAULT_SPEECH_MODEL,
+            crate::models::CATEGORY_SPEECH,
+        )
+    }
+
+    /// The stored ranking choice: a catalog id, or `ollama:<name>`.
+    pub fn selected_ranker_choice(&self) -> String {
+        self.db
+            .with_connection(|connection| settings::get(connection, settings::RANKER_MODEL))
+            .ok()
+            .flatten()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| crate::models::DEFAULT_RANKER_MODEL.to_string())
+    }
+
+    fn selected_model(
+        &self,
+        key: &str,
+        default: &str,
+        category: &str,
+    ) -> &'static crate::models::ModelDefinition {
+        let stored = self
+            .db
+            .with_connection(|connection| settings::get(connection, key))
+            .ok()
+            .flatten();
+        let fallback = crate::models::definition(default).expect("default model exists");
+        stored
+            .and_then(|value| crate::models::definition(&value))
+            .filter(|model| model.category == category)
+            .unwrap_or(fallback)
+    }
+
+    pub fn use_gpu(&self) -> bool {
+        self.db
+            .with_connection(|connection| settings::get_bool(connection, settings::USE_GPU, false))
+            .unwrap_or(false)
+    }
+
+    /// Whitelisted device string for the engine. GPU is only requested when the
+    /// machine actually reports a CUDA GPU; otherwise the CPU is used.
+    fn transcription_device(&self) -> &'static str {
+        if self.use_gpu() && crate::hardware::profile().cuda_available {
+            "cuda"
+        } else {
+            "cpu"
+        }
+    }
+
     pub fn transcription_status(&self) -> TranscriptionStatus {
-        let directory = self.whisper_model_dir();
+        let model = self.selected_speech_model();
+        let directory = self.model_dir(model);
         if directory.join("model.bin").is_file() {
             TranscriptionStatus {
                 available: true,
-                model_name: WHISPER_MODEL.to_string(),
+                model_name: model.label.to_string(),
                 model_path: Some(directory.to_string_lossy().into_owned()),
                 reason: None,
             }
         } else {
             TranscriptionStatus {
                 available: false,
-                model_name: WHISPER_MODEL.to_string(),
+                model_name: model.label.to_string(),
                 model_path: None,
-                reason: Some(
-                    "No speech model is installed. Model downloads arrive with the model manager in a later update."
-                        .to_string(),
-                ),
+                reason: Some(format!(
+                    "The {} speech model is not installed. Open Settings → Models to download it.",
+                    model.label
+                )),
             }
         }
     }
 
-    fn whisper_model_dir(&self) -> PathBuf {
-        self.paths.models_dir.join("whisper").join(WHISPER_MODEL)
+    /// Install directory of a catalog model, mirroring `ModelManager::model_dir`.
+    pub fn model_dir(&self, model: &crate::models::ModelDefinition) -> PathBuf {
+        self.paths.models_dir.join(model.family).join(model.name)
     }
 
-    fn llm_model_path(&self) -> PathBuf {
-        self.paths
-            .models_dir
-            .join("llm")
-            .join("qwen2.5-1.5b-instruct")
-            .join(LLM_MODEL_FILE)
+    fn llm_backend(&self) -> Option<RankingBackend> {
+        let choice = self.selected_ranker_choice();
+        if let Some(name) = choice.strip_prefix(OLLAMA_PREFIX) {
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            // Only claim the model is usable when the local server actually
+            // serves it; the ranking step is best effort and must not lie.
+            let status = crate::ollama::list();
+            if !status.available {
+                return None;
+            }
+            let wanted = name.split(':').next().unwrap_or(name);
+            let present = status.models.iter().any(|model| {
+                let candidate = model.name.split(':').next().unwrap_or(&model.name);
+                candidate.eq_ignore_ascii_case(wanted)
+            });
+            return present.then(|| RankingBackend::Ollama(name.to_string()));
+        }
+        let model = crate::models::definition(&choice)?;
+        if model.category != crate::models::CATEGORY_RANKER {
+            return None;
+        }
+        let file = self.model_dir(model).join(model.files[0].name);
+        file.is_file().then_some(RankingBackend::Local(file))
     }
 
     pub fn llm_status(&self) -> LlmStatus {
-        let path = self.llm_model_path();
         let enabled = self.llm_ranking_enabled();
-        if path.is_file() {
-            LlmStatus {
-                available: true,
-                model_name: "qwen2.5-1.5b-instruct".to_string(),
-                model_path: Some(path.to_string_lossy().into_owned()),
-                ranking_enabled: enabled,
-                reason: None,
+        let choice = self.selected_ranker_choice();
+        let backend = self.llm_backend();
+        let available = backend.is_some();
+        let (model_name, model_path) = match &backend {
+            Some(RankingBackend::Local(path)) => {
+                (choice.clone(), Some(path.to_string_lossy().into_owned()))
             }
-        } else {
-            LlmStatus {
-                available: false,
-                model_name: "qwen2.5-1.5b-instruct".to_string(),
-                model_path: None,
-                ranking_enabled: enabled,
-                reason: Some(
-                    "The ranking model is not installed. Install it in Settings to let the local LLM re-rank highlights."
+            Some(RankingBackend::Ollama(name)) => (name.clone(), None),
+            None => (choice.clone(), None),
+        };
+        LlmStatus {
+            available,
+            model_name,
+            model_path,
+            ranking_enabled: enabled,
+            reason: if available {
+                None
+            } else if choice.starts_with(OLLAMA_PREFIX) {
+                Some(
+                    "The selected Ollama model is not answering. Start Ollama or pick another model in Settings → Models."
                         .to_string(),
-                ),
-            }
+                )
+            } else {
+                Some(
+                    "The selected ranking model is not installed. Download it in Settings → Models."
+                        .to_string(),
+                )
+            },
         }
     }
 
@@ -518,7 +608,7 @@ impl JobManager {
                 params: json!({ "path": media.path }),
             },
             TRANSCRIBE => {
-                let model = self.whisper_model_dir();
+                let model = self.model_dir(self.selected_speech_model());
                 if !model.join("model.bin").is_file() {
                     return Err(AppError::not_found(
                         self.transcription_status()
@@ -560,16 +650,19 @@ impl JobManager {
                 let project_directory = self.db.with_connection(|connection| {
                     crate::database::projects::directory(connection, project_id)
                 })?;
+                // A transcript improves the result but is not required: without
+                // one the engine scores audio and scene signals only, and the
+                // weights are renormalised instead of guessing missing values.
                 let (transcript, scenes) = self.db.with_connection(|connection| {
-                    let transcript =
-                        transcripts::get_by_media(connection, &media.id)?.ok_or_else(|| {
-                            AppError::validation("Transcribe this file before finding highlights.")
-                        })?;
+                    let transcript = transcripts::get_by_media(connection, &media.id)?;
                     let scenes = crate::database::scenes::list_by_media(connection, &media.id)?;
                     Ok((transcript, scenes))
                 })?;
 
-                let transcript_json = serde_json::to_value(&transcript.segments)?;
+                let transcript_json = match &transcript {
+                    Some(transcript) => serde_json::to_value(&transcript.segments)?,
+                    None => Value::Array(Vec::new()),
+                };
                 let scenes_json: Vec<Value> = scenes
                     .iter()
                     .map(|scene| json!({ "startMs": scene.start_ms, "endMs": scene.end_ms }))
@@ -587,14 +680,13 @@ impl JobManager {
                 }
             }
             RANK_HIGHLIGHTS => {
-                let model = self.llm_model_path();
-                if !model.is_file() {
+                let Some(model) = self.llm_backend() else {
                     return Err(AppError::not_found(
                         self.llm_status()
                             .reason
                             .unwrap_or_else(|| "The ranking model is not installed.".to_string()),
                     ));
-                }
+                };
 
                 let shortlist = self.db.with_connection(|connection| {
                     highlights::list_top(connection, &media.id, LLM_SHORTLIST)
@@ -778,6 +870,7 @@ impl JobManager {
                     "audioPath": audio,
                     "modelPath": model,
                     "language": null,
+                    "device": self.transcription_device(),
                 })
             }
             JobPlan::Highlights {
@@ -795,14 +888,24 @@ impl JobManager {
                     "audioPath": audio,
                     "transcript": transcript,
                     "scenes": scenes,
+                    "durationMs": duration_ms,
                     "maxCandidates": 10,
                 })
             }
-            JobPlan::RankHighlights { candidates, model } => json!({
-                "candidates": candidates,
-                "modelPath": model,
-                "maxSelected": LLM_MAX_SELECTED,
-            }),
+            JobPlan::RankHighlights { candidates, model } => match model {
+                RankingBackend::Local(path) => json!({
+                    "candidates": candidates,
+                    "backend": "gguf",
+                    "modelPath": path,
+                    "maxSelected": LLM_MAX_SELECTED,
+                }),
+                RankingBackend::Ollama(name) => json!({
+                    "candidates": candidates,
+                    "backend": "ollama",
+                    "modelName": name,
+                    "maxSelected": LLM_MAX_SELECTED,
+                }),
+            },
         };
 
         let started = self.backend.request(
@@ -1051,7 +1154,7 @@ impl JobManager {
                     })?;
                 if parsed.scenes.len() > MAX_SCENES {
                     return Err(AppError::validation(
-                        "The engine returned more scenes than ClipForge can store.",
+                        "The engine returned more scenes than Shortcut can store.",
                     ));
                 }
 
@@ -1110,7 +1213,7 @@ impl JobManager {
                     })?;
                 if parsed.candidates.len() > MAX_HIGHLIGHTS {
                     return Err(AppError::validation(
-                        "The engine returned more highlights than ClipForge can store.",
+                        "The engine returned more highlights than Shortcut can store.",
                     ));
                 }
 

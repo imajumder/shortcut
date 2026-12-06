@@ -8,7 +8,7 @@
     2. Freezes the Python AI engine with PyInstaller.
     3. Runs the Tauri release build, which bundles the frontend, the engine
        sidecar and FFmpeg as resources and produces an NSIS installer.
-    4. Copies the installer to ClipForge-AI-Setup-x64.exe.
+    4. Copies the installer to Shortcut-Setup-x64.exe.
 
     Release builds compile out the development tool resolution and look for
     the engine and FFmpeg in the Tauri resource directory.
@@ -66,8 +66,9 @@ finally {
 }
 
 $nsisDir = Join-Path $tauriDir "target\release\bundle\nsis"
-$installer = Get-ChildItem $nsisDir -Filter "*.exe" -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -notlike "ClipForge-AI-Setup-x64.exe" } |
+$final = Join-Path $nsisDir "Shortcut-Setup-x64.exe"
+
+$installer = Get-ChildItem $nsisDir -Filter "Shortcut_*-setup.exe" -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
 
@@ -75,8 +76,13 @@ if (-not $installer) {
     throw "The Tauri build finished but no NSIS installer was found in $nsisDir."
 }
 
-$final = Join-Path $nsisDir "ClipForge-AI-Setup-x64.exe"
 Copy-Item -Force $installer.FullName $final
+
+# Drop the Tauri-named copy and any pre-rename ClipForge artifacts so the
+# newest build can never be confused with a stale installer.
+Get-ChildItem $nsisDir -Filter "*.exe" -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -ne $final } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
 
 $size = [math]::Round((Get-Item $final).Length / 1MB, 1)
 Write-Host ""

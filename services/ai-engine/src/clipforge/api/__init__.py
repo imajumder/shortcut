@@ -1,1 +1,1 @@
-"""API method dispatch for the ClipForge AI engine."""
+"""API method dispatch for the Shortcut engine."""

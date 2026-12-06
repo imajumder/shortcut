@@ -410,7 +410,7 @@ function MediaPreview({ media }: { media: MediaFile }) {
         <div>
           <strong>The source file is missing</strong>
           <p>
-            ClipForge cannot find <code>{media.path}</code>. Move the file back,
+            Shortcut cannot find <code>{media.path}</code>. Move the file back,
             or remove it from the project and import it from its new location.
           </p>
         </div>
@@ -617,6 +617,12 @@ export function ProjectDetail() {
     ) ?? null;
   const activePipeline =
     latestPipeline && latestPipeline.status === "running" ? latestPipeline : null;
+  // What stops "Run everything" from starting, phrased as the next thing to do.
+  const runBlocker = !selected
+    ? "Select a media file first."
+    : transcriptionStatus && !transcriptionStatus.available
+      ? `${transcriptionStatus.reason ?? "Install a speech model in Settings → Models."}`
+      : null;
   const fingerprint =
     fingerprintJob?.status === "completed"
       ? parseFingerprint(fingerprintJob.resultJson)
@@ -757,6 +763,41 @@ export function ProjectDetail() {
           Source files stay in place and are never modified.
         </span>
       </div>
+
+      <section className="run-all" aria-label="Run every analysis step">
+        <div className="run-all__info">
+          <span className="run-all__title">Run everything</span>
+          <span className="run-all__detail">
+            {selected
+              ? `${selected.fileName} · transcribe, detect scenes, score highlights, rank them, draft clips`
+              : "Select a media file to process it end to end."}
+          </span>
+          {runBlocker ? <span className="run-all__blocker">{runBlocker}</span> : null}
+        </div>
+        {activePipeline ? (
+          <Button
+            variant="danger"
+            size="md"
+            className="run-all__button"
+            icon={<Square size={15} />}
+            onClick={() => void cancelPipeline(activePipeline.id)}
+          >
+            Stop
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            size="md"
+            className="run-all__button"
+            icon={<Play size={16} />}
+            disabled={Boolean(runBlocker)}
+            title={runBlocker ?? undefined}
+            onClick={() => selected && void startPipeline(selected.id)}
+          >
+            Run everything
+          </Button>
+        )}
+      </section>
 
       {importing ? (
         <Card className="notice notice--info">
@@ -1456,7 +1497,7 @@ export function ProjectDetail() {
               <EmptyState
                 icon={<Film size={24} />}
                 title="Import your first recording"
-                description="ClipForge reads duration, resolution, codecs and frame rate locally with FFprobe, then extracts a real thumbnail. Nothing is uploaded."
+                description="Shortcut reads duration, resolution, codecs and frame rate locally with FFprobe, then extracts a real thumbnail. Nothing is uploaded."
                 action={
                   <Button
                     variant="primary"

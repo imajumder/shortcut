@@ -1,17 +1,27 @@
-# ClipForge AI engine
+# Shortcut AI engine
 
-The local compute process behind ClipForge AI. It speaks a versioned JSON Lines
+The local compute process behind Shortcut. It speaks a versioned JSON Lines
 protocol over stdin/stdout; stderr is diagnostics only.
 
-Current milestone: foundation. Implemented methods:
+Implemented methods:
 
 - `ping` — engine and environment health, including which optional AI packages
   are installed.
 - `capabilities` — capability report.
+- `job.start` / `job.cancel` — background analysis work with progress events
+  and cooperative cancellation.
 - `shutdown` — graceful exit.
 
-Media analysis, transcription, scene detection and highlight scoring arrive in
-later milestones. This package never fabricates analysis results.
+Implemented job types (`clipforge/jobs`):
+
+- `media_fingerprint` — streamed SHA-256 and container detection.
+- `transcribe` — faster-whisper on CPU with timestamped segments.
+- `detect_scenes` — PySceneDetect cuts plus sampled preview frames.
+- `detect_highlights` — explainable weighted scoring over the transcript,
+  audio, wording and scene-cut signals.
+- `rank_highlights` — optional local LLM re-ranking of the heuristic shortlist.
+
+This package never fabricates analysis results.
 
 ## Development
 

@@ -272,19 +272,87 @@ export interface ExportRecord {
   completedAt: string | null;
 }
 
+export type ModelCategory = "speech" | "ranker";
+
+export interface ModelRequirements {
+  minRamMb: number;
+  recommendedRamMb: number;
+  vramMb: number;
+  minCores: number;
+}
+
 export interface ModelStatus {
   id: string;
+  category: ModelCategory;
   family: string;
   name: string;
+  label: string;
+  description: string;
   version: string;
   license: string;
   sourceUrl: string;
+  requirements: ModelRequirements;
   totalBytes: number;
   installed: boolean;
   installing: boolean;
   progress: number;
   stage: string | null;
   error: string | null;
+}
+
+export type CompatibilityRating =
+  | "excellent"
+  | "good"
+  | "marginal"
+  | "insufficient";
+
+export interface ModelCompatibility {
+  modelId: string;
+  score: number;
+  rating: CompatibilityRating;
+  cpuOk: boolean;
+  gpuOk: boolean;
+  reasons: string[];
+}
+
+export interface GpuSummary {
+  name: string;
+  vendor: string;
+  dedicatedVramMb: number;
+  cudaCapable: boolean;
+}
+
+export interface HardwareProfile {
+  cpuBrand: string;
+  physicalCores: number;
+  logicalCores: number;
+  totalRamMb: number;
+  availableRamMb: number;
+  gpus: GpuSummary[];
+  cudaAvailable: boolean;
+  gpuVramMb: number;
+  notes: string[];
+}
+
+export interface OllamaModel {
+  name: string;
+  sizeBytes: number;
+  parameterSize: string | null;
+}
+
+export interface OllamaStatus {
+  available: boolean;
+  message: string | null;
+  models: OllamaModel[];
+}
+
+export interface ModelPreferences {
+  speechModelId: string;
+  rankerModelId: string;
+  useGpu: boolean;
+  hardware: HardwareProfile;
+  ollama: OllamaStatus;
+  compatibility: ModelCompatibility[];
 }
 
 export interface LlmStatus {

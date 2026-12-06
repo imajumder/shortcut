@@ -25,6 +25,13 @@ import { Card } from "../components/common/Card";
 import { StatusDot } from "../components/common/StatusDot";
 import { ModelsPanel } from "../components/settings/ModelsPanel";
 
+/** FFmpeg prints a build banner; the version number is the useful part. */
+function shortVersion(raw: string | null): string {
+  if (!raw) return "—";
+  const match = /version\s+([^\s-]+)/i.exec(raw);
+  return match?.[1] ?? (raw.split("\n")[0] ?? raw).slice(0, 40);
+}
+
 function CopyPath({ value }: { value: string }) {
   const pushToast = useAppStore((state) => state.pushToast);
   const [copied, setCopied] = useState(false);
@@ -252,8 +259,8 @@ export function Settings() {
                   <span className="field__label">AI packages detected</span>
                   {installedPackages.length === 0 ? (
                     <p className="panel__text">
-                      None yet. The analysis stack is installed with the packaged
-                      engine in a later milestone.
+                      None yet. Speech and ranking models are installed from the
+                      Models panel below.
                     </p>
                   ) : (
                     <ul className="package-list">
@@ -323,44 +330,21 @@ export function Settings() {
                 </div>
                 <div>
                   <span className="field__label">FFmpeg</span>
-                  <strong>{mediaCaps.ffmpegVersion ?? "—"}</strong>
+                  <strong>{shortVersion(mediaCaps.ffmpegVersion)}</strong>
                 </div>
                 <div>
                   <span className="field__label">FFprobe</span>
-                  <strong>{mediaCaps.ffprobeVersion ?? "—"}</strong>
+                  <strong>{shortVersion(mediaCaps.ffprobeVersion)}</strong>
                 </div>
                 <div>
                   <span className="field__label">H.264 export</span>
-                  <strong>
-                    {mediaCaps.h264Mf
-                      ? "Media Foundation (h264_mf)"
-                      : "Unavailable"}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="storage-list">
-                <div>
-                  <span className="field__label">FFmpeg binary</span>
-                  {mediaCaps.ffmpegPath ? (
-                    <CopyPath value={mediaCaps.ffmpegPath} />
-                  ) : (
-                    <p className="panel__text">Not found</p>
-                  )}
-                </div>
-                <div>
-                  <span className="field__label">FFprobe binary</span>
-                  {mediaCaps.ffprobePath ? (
-                    <CopyPath value={mediaCaps.ffprobePath} />
-                  ) : (
-                    <p className="panel__text">Not found</p>
-                  )}
+                  <strong>{mediaCaps.h264Mf ? "Media Foundation" : "Unavailable"}</strong>
                 </div>
               </div>
 
               <p className="panel__text panel__text--fine">
-                LGPL FFmpeg build verified at install time. H.264 export uses
-                Windows Media Foundation, so no GPL libx264 binary is shipped.
+                Bundled LGPL build. Export uses Windows Media Foundation, so no
+                GPL x264 binary ships with the app.
               </p>
             </>
           ) : !mediaCapsError ? (
@@ -697,7 +681,7 @@ export function Settings() {
           <dl className="detail-list">
             <div>
               <dt>Version</dt>
-              <dd>{appInfo?.version ?? "0.1.0"} (alpha)</dd>
+              <dd>{appInfo?.version ?? "0.1.1"} (alpha)</dd>
             </div>
             <div>
               <dt>Tauri</dt>

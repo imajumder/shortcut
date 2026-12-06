@@ -72,8 +72,15 @@ def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
 
 
 def parse_segments(raw: Any) -> list[_Segment]:
-    if not isinstance(raw, list) or not raw:
-        raise JobError("No transcript segments were provided. Transcribe the file first.")
+    """Return the transcript segments, or an empty list when there is none.
+
+    A transcript is optional: without one the job still scores audio energy and
+    scene cuts, and the missing signals are excluded rather than guessed.
+    """
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise JobError("transcript must be a list of segments.")
 
     segments: list[_Segment] = []
     for item in raw:
@@ -93,11 +100,16 @@ def parse_segments(raw: Any) -> list[_Segment]:
         if text.strip():
             segments.append(_Segment(start_ms=start, end_ms=end, text=text.strip()))
 
-    if not segments:
-        raise JobError("The transcript has no spoken text to analyse.")
-
     segments.sort(key=lambda segment: (segment.start_ms, segment.end_ms))
     return segments
+
+
+def parse_duration(raw: Any) -> int:
+    if raw is None:
+        return 0
+    if not isinstance(raw, int) or raw < 0:
+        raise JobError("durationMs must be a non-negative integer.")
+    return raw
 
 
 def parse_scenes(raw: Any) -> list[tuple[int, int]]:
@@ -160,6 +172,44 @@ def build_windows(segments: list[_Segment], scenes: list[tuple[int, int]]) -> li
         for start, end in windows
         if end - start >= MIN_WINDOW_MS or len(windows) == 1
     ]
+
+
+def fallback_windows(
+    scenes: list[tuple[int, int]], duration_ms: int
+) -> list[tuple[int, int]]:
+    """Windows for audio-only files: scene boundaries, or a fixed grid.
+
+    Used when no transcript exists. Each window is still a real, measurable
+    slice of the file, so every score stays explainable.
+    """
+    spans: list[tuple[int, int]] = []
+    if scenes:
+        for start, end in scenes:
+            if duration_ms and start >= duration_ms:
+                break
+            stop = min(end, duration_ms) if duration_ms else end
+            if stop > start:
+                spans.append((start, stop))
+    if not spans and duration_ms > 0:
+        step = TARGET_WINDOW_MS
+        cursor = 0
+        while cursor < duration_ms and len(spans) < MAX_WINDOWS:
+            spans.append((cursor, min(cursor + step, duration_ms)))
+            cursor += step
+
+    windows: list[tuple[int, int]] = []
+    for start, end in spans:
+        while end - start > MAX_WINDOW_MS and len(windows) < MAX_WINDOWS:
+            windows.append((start, start + TARGET_WINDOW_MS))
+            start += TARGET_WINDOW_MS
+        if end - start >= MIN_WINDOW_MS or (not windows and end > start):
+            windows.append((start, end))
+    return windows[:MAX_WINDOWS]
+
+
+def _clock(ms: int) -> str:
+    total = max(0, ms) // 1000
+    return f"{total // 3600}:{(total % 3600) // 60:02d}:{total % 60:02d}" if total >= 3600 else f"{total // 60}:{total % 60:02d}"
 
 
 def _window_text(segments: list[_Segment], start: int, end: int) -> str:
@@ -239,6 +289,7 @@ def _category(question: bool, audio: float, visual: float) -> str:
 def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     segments = parse_segments(params.get("transcript"))
     scenes = parse_scenes(params.get("scenes"))
+    duration_ms = parse_duration(params.get("durationMs"))
 
     raw_audio = params.get("audioPath")
     if not isinstance(raw_audio, str) or not raw_audio:
@@ -257,9 +308,14 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     samples, _ = read_wav(audio_path)
 
     ctx.progress(0.15, "segmenting")
-    windows = build_windows(segments, scenes)
+    if segments:
+        windows = build_windows(segments, scenes)
+    else:
+        windows = fallback_windows(scenes, duration_ms)
     if not windows:
-        raise JobError("No usable highlight windows could be built from the transcript.")
+        raise JobError(
+            "No highlight windows could be built. Run scene detection or transcription first."
+        )
 
     rms_values = [audio_rms(samples, start, end) for start, end in windows]
     reference = _percentile(rms_values, 0.9) or max(rms_values) or 1.0
@@ -270,25 +326,26 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     for index, (start, end) in enumerate(windows):
         ctx.check_cancelled()
         text = _window_text(segments, start, end)
-        if not text:
+        # With a transcript, silent gaps between segments are not highlights.
+        # Without one, every window is scored on the signals that exist.
+        if segments and not text:
             continue
 
-        duration_ms = end - start
-        minutes = max(duration_ms / 60_000.0, 1e-6)
+        window_ms = end - start
+        minutes = max(window_ms / 60_000.0, 1e-6)
         words = len(_WORD.findall(text))
         wpm = words / minutes
 
-        speech = _speech_score(wpm)
         audio = _clamp(rms_values[index] / reference) if reference > 0 else 0.0
-        lexical, notes = _lexical(text)
         cuts = sum(1 for scene_start in scene_starts if start <= scene_start < end)
         visual = _clamp(cuts / minutes / 12.0) if scenes else 0.0
 
-        available = {
-            "speech": speech,
-            "audio": audio,
-            "lexical": lexical,
-        }
+        available = {"audio": audio}
+        notes: list[str] = []
+        if text:
+            available["speech"] = _speech_score(wpm)
+            lexical, notes = _lexical(text)
+            available["lexical"] = lexical
         if scenes:
             available["visual"] = visual
 
@@ -310,16 +367,25 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
 
         confidence = round(_clamp(points_total), 4)
         question = "?" in text
+        if text:
+            title = _title(text)
+            summary = _summary(text)
+        else:
+            title = _clock(start) + " – " + _clock(end)
+            summary = (
+                "No speech in this segment; scored on audio energy"
+                + (" and scene changes." if scenes else ".")
+            )
         candidates.append(
             {
                 "startMs": start,
                 "endMs": end,
-                "title": _title(text),
-                "summary": _summary(text),
+                "title": title,
+                "summary": summary,
                 "category": _category(question, audio, visual),
-                "transcriptExcerpt": _summary(text),
+                "transcriptExcerpt": _summary(text) if text else "",
                 "confidence": confidence,
-                "reason": _reason(wpm, audio, cuts, notes, bool(scenes)),
+                "reason": _reason(wpm if text else None, audio, cuts, notes, bool(scenes)),
                 "scores": {
                     "components": components,
                     "availableSignals": sorted(available),
@@ -330,7 +396,7 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
         ctx.progress(0.15 + 0.8 * ((index + 1) / len(windows)), "scoring")
 
     if not candidates:
-        raise JobError("No highlights could be scored from the transcript.")
+        raise JobError("No highlights could be scored from this file.")
 
     candidates.sort(key=lambda item: (-item["confidence"], item["startMs"]))
     selected = candidates[:max_candidates]
@@ -347,9 +413,13 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _reason(
-    wpm: float, audio: float, cuts: int, notes: list[str], has_scenes: bool
+    wpm: float | None, audio: float, cuts: int, notes: list[str], has_scenes: bool
 ) -> str:
-    parts = [f"Speech at {round(wpm)} words per minute"]
+    parts = (
+        [f"Speech at {round(wpm)} words per minute"]
+        if wpm is not None
+        else ["No speech in this window"]
+    )
     if audio >= 0.6:
         parts.append("above-average audio energy")
     elif audio <= 0.2:

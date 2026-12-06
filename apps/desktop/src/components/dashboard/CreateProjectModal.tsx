@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState, type FormEvent } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Plus } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
@@ -22,19 +22,19 @@ export function CreateProjectModal() {
     [parentDirectory, projectsRoot],
   );
 
-  const reset = () => {
+  const reset = useCallback(() => {
     setName("");
     setDescription("");
     setParentDirectory(null);
     setError(null);
     setSubmitting(false);
-  };
+  }, []);
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     if (submitting) return;
     reset();
     closeModal();
-  };
+  }, [submitting, closeModal, reset]);
 
   const chooseFolder = async () => {
     setError(null);
@@ -114,6 +114,8 @@ export function CreateProjectModal() {
           <span className="field__label">Project name</span>
           <input
             className="input"
+            data-autofocus
+            autoFocus
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="e.g. Podcast Episode 42"

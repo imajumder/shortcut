@@ -59,14 +59,35 @@ versions follow Semantic Versioning.
   guarded so late engine events cannot change a terminal job.
 - Engine events are persisted by the Rust job manager before the UI is notified;
   Tauri-incompatible dotted event names are forwarded as `job/*`.
+- Product rename to **Shortcut** (window, sidebar, installer, docs); bundle
+  identifier, data directory and sidecar names are unchanged so existing
+  installs and projects keep working.
+- Flat, neutral dark UI: the gradient hero and stat cards were replaced by a
+  System check card on Overview, and the engine chip was removed.
+- Model chooser in Settings → Models: five Whisper speech models and four GGUF
+  rankers, plus any model served by a local Ollama server, each with a
+  hardware fit score and requirement-based warning.
+- Hardware scoring and an honest Use GPU switch: CUDA is only requested when a
+  CUDA device was detected, otherwise the app explains why it stays on CPU.
+- Run everything: one button starts the full analysis, ranking and clip
+  pipeline from the project workspace, with the blocking reason spelled out.
 
 ### Fixed
 
+- Create-project dialog lost focus to the close button on every keystroke.
+- Highlight detection failed without a transcript; it now falls back to scene
+  spans or a 30 s grid and renormalises the available signals.
+- Transcription errors were opaque; the device is chosen explicitly and the
+  missing-model message names the model to install.
 - `python -m clipforge.main` exited without serving because the module lacked an
   entry-point guard. Covered by a subprocess test of the exact command the Rust
   supervisor launches.
 - Database schema check now refuses to open a database created by a newer
-  ClipForge version instead of silently running against an unknown schema.
+  Shortcut version instead of silently running against an unknown schema.
+- Window opened larger than a 150% 1920x1200 desktop; launch now clamps it to
+  the monitor work area and recentres.
+- Model fit scores were all 100 on a CPU-only machine; size now costs points
+  when there is no CUDA GPU, so large models read as "will be slow".
 
 ### Verified
 

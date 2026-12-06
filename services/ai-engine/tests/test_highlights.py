@@ -16,6 +16,7 @@ from clipforge.jobs.highlights import (
     _speech_score,
     build_windows,
     detect,
+    parse_duration,
     parse_scenes,
     parse_segments,
 )
@@ -70,14 +71,50 @@ def test_windows_break_on_pauses_and_scene_cuts() -> None:
 
 
 def test_invalid_transcript_and_scenes_are_rejected() -> None:
-    with pytest.raises(JobError, match="Transcribe"):
-        parse_segments(None)
+    # A transcript is optional: an absent or empty one is not an error.
+    assert parse_segments(None) == []
+    assert parse_segments([]) == []
+    assert parse_segments([{"startMs": 0, "endMs": 10, "text": "   "}]) == []
+    with pytest.raises(JobError, match="must be a list"):
+        parse_segments("not a transcript")
     with pytest.raises(JobError, match="invalid segment"):
         parse_segments([{"startMs": 10, "endMs": 5, "text": "backwards"}])
-    with pytest.raises(JobError, match="no spoken text"):
-        parse_segments([{"startMs": 0, "endMs": 10, "text": "   "}])
     with pytest.raises(JobError, match="invalid range"):
         parse_scenes([{"startMs": 100, "endMs": 100}])
+    with pytest.raises(JobError, match="durationMs"):
+        parse_duration(-5)
+
+
+def test_audio_only_runs_need_a_duration_or_scenes(tmp_path: Path) -> None:
+    audio = tmp_path / "audio.wav"
+    write_wav(audio)
+
+    # No transcript, no scenes, no duration: nothing can be measured.
+    with pytest.raises(JobError, match="scene detection or transcription"):
+        detect(context([]), {"audioPath": str(audio)})
+
+    # With a duration the file is scored on a fixed grid using audio only.
+    result = detect(
+        context([]),
+        {"audioPath": str(audio), "transcript": [], "durationMs": 12_000},
+    )
+    assert result["windowsScored"] > 0
+    assert result["sceneCount"] == 0
+    for candidate in result["candidates"]:
+        assert candidate["scores"]["availableSignals"] == ["audio"]
+        assert "speech" in candidate["scores"]["missingSignals"]
+        assert candidate["transcriptExcerpt"] == ""
+
+    # Scenes alone also produce measurable windows.
+    with_scenes = detect(
+        context([]),
+        {
+            "audioPath": str(audio),
+            "scenes": [{"startMs": 0, "endMs": 4_000}, {"startMs": 4_000, "endMs": 9_000}],
+        },
+    )
+    assert with_scenes["sceneCount"] == 2
+    assert with_scenes["windowsScored"] >= 2
 
 
 def test_lexical_and_speech_scores_are_bounded() -> None:

@@ -107,11 +107,13 @@ Only job types with a real Python handler are offered in the UI.
 ### Transcription
 
 `transcribe` first asks FFmpeg for mono 16 kHz PCM WAV in the project's
-`analysis/audio`, then runs faster-whisper on the decoded samples (CPU, int8,
-VAD). The Rust core stores the returned segments in `transcripts` and
-`transcript_segments` before marking the job completed. The model lives under
-`%LOCALAPPDATA%\ClipForgeAI\models\whisper\<name>`; if it is missing, the UI
-disables transcription and explains why.
+`analysis/audio`, then runs faster-whisper on the decoded samples (CPU int8 by
+default, CUDA float16 when the user enabled GPU and a CUDA device was detected,
+with a silent fall back to CPU). The Rust core stores the returned segments in
+`transcripts` and `transcript_segments` before marking the job completed. The
+model is whichever Whisper entry the user selected; it lives under
+`%LOCALAPPDATA%\ClipForgeAI\models\whisper\<name>`. When it is missing, the UI
+disables transcription and explains what to install.
 
 Native ML libraries are imported on the protocol thread before a worker starts.
 Importing them inside a worker while the main thread blocks on stdin can deadlock
@@ -128,10 +130,11 @@ workspace seeks the player when a scene is clicked.
 
 ### Highlight scoring
 
-`detect_highlights` needs an existing transcript; scene detection is optional.
-Transcript segments are grouped into windows (breaking on pauses, scene cuts and
-length) and each window is scored from available signals: speech pace, audio RMS
-relative to the file, lexical cues and scene-cut density. Every component records
+`detect_highlights` works from whatever exists. With a transcript, segments are
+grouped into windows (breaking on pauses, scene cuts and length). Without one,
+windows come from scene boundaries or a 30 s grid over `durationMs`. Each window
+is scored from available signals: speech pace, audio RMS relative to the file,
+lexical cues and scene-cut density. Every component records
 its normalised value, weight and points, and missing signals are listed rather
 than guessed. The UI shows the breakdown and the written reason. Weights live in
 `services/ai-engine/src/clipforge/jobs/highlights.py`.
@@ -189,10 +192,18 @@ file over HTTPS, hashes it while streaming, rejects a size or SHA-256 mismatch,
 and renames it into place only after verification. `installed.json` marks a
 complete install. Status is emitted as `model://updated`.
 
+Each manifest entry declares a category (`speech` or `ranker`) and its
+requirements (minimum and recommended RAM, threads, VRAM). `hardware.rs` probes
+the machine once and scores every model against those numbers; the score and
+rating are shown per row and drive the GPU warning. `ollama.rs` lists models from
+a local Ollama server (`127.0.0.1:11434`), which can be chosen for ranking as
+`ollama:<name>`.
+
 ## LLM-assisted ranking
 
 `rank_highlights` is chained automatically after a successful highlight run when
-the ranking toggle is on and the Qwen GGUF is installed. The heuristic scorer
+the ranking toggle is on and the selected ranker (a GGUF from the catalog, or a
+model served by Ollama) is usable. The heuristic scorer
 still shortlists candidates; the LLM only sees the top 10 and selects the top 3,
 writing a title, summary and reason for each. The heuristic title and reason are
 never overwritten (schema v4 adds `refined_*` columns). The toggle lives in

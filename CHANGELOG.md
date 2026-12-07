@@ -7,6 +7,39 @@ versions follow Semantic Versioning.
 
 ### Added
 
+- Scene preview overlay in the project workspace: clicking a scene thumbnail
+  plays that source range in a translucent modal, with no clip render needed.
+- Per-scene and per-highlight checkboxes with a select-all toggle (selected by
+  default) and a "Create clips from selected" action.
+- Link Socials page in the sidebar (empty placeholder).
+- Library totals on the Projects page and a Files/Duration/Size summary at the
+  bottom of the workspace media column.
+- Uniform motion polish across cards, rows and nav items, disabled when the
+  system asks for reduced motion.
+- The splash screen crossfades into the main UI instead of being swapped out in
+  one frame; the window opens maximized.
+- The model catalog is loaded during the boot sequence so Settings → Models
+  renders instantly.
+- The sidebar logo opens https://github.com/imajumder/shortcut.
+
+### Fixed
+
+- Opening a project could show a blank screen: the per-media selection reset
+  compared `undefined` with `null` and re-rendered forever.
+- Startup no longer spawns a visible PowerShell console for the hardware probe
+  (GPU memory comes from DXGI; nvidia-smi runs windowless when needed), removing
+  the brief freeze and the flashing terminal.
+- Scrollbars are hidden and the main view no longer jumps upward when switching
+  screens while scrolled: each view starts at the top with no overscroll chaining.
+
+- Packaged transcription failed with `ONNXRuntimeError NO_SUCHFILE` for
+  faster-whisper's Silero VAD asset. The engine build now collects
+  faster-whisper data, adds `onnxruntime` as a hidden import and fails the build
+  if the VAD model is missing; the job also retries without VAD instead of
+  failing when the asset is unavailable.
+- Header-to-content spacing and settings card symmetry (uniform gap, padding
+  and width across the settings pane).
+
 - Milestone 1 foundation: Tauri 2 + React 19 + TypeScript shell.
 - Milestone 2 media engine: pinned, checksum-verified LGPL FFmpeg/FFprobe;
   real FFprobe metadata, JPEG thumbnails, project media library and playback.

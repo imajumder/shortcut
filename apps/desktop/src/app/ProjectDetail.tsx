@@ -19,6 +19,7 @@ import {
   Square,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
 import { api, toApiError } from "../services/api";
@@ -29,6 +30,7 @@ import type {
   JobRecord,
   MediaFile,
   PipelineRecord,
+  SceneItem,
   TranscriptRecord,
 } from "../types";
 import {
@@ -224,10 +226,14 @@ function JobStatusView({ job, label }: { job: JobRecord; label: string }) {
 
 function HighlightCard({
   highlight,
+  selected,
+  onToggle,
   onSeek,
   onCreateClip,
 }: {
   highlight: HighlightRecord;
+  selected: boolean;
+  onToggle: (selected: boolean) => void;
   onSeek: (ms: number) => void;
   onCreateClip: (highlight: HighlightRecord) => void;
 }) {
@@ -238,8 +244,21 @@ function HighlightCard({
   const displayTitle = highlight.refinedTitle ?? highlight.title;
 
   return (
-    <article className="highlight-card">
+    <article
+      className={`highlight-card ${selected ? "" : "highlight-card--off"}`.trim()}
+    >
       <header className="highlight-card__head">
+        <label
+          className="tile-check"
+          title={selected ? "Deselect this highlight" : "Select this highlight"}
+        >
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={(event) => onToggle(event.target.checked)}
+            aria-label={`Select highlight ${displayTitle}`}
+          />
+        </label>
         <span className="highlight-card__rank">#{highlight.rank ?? "–"}</span>
         <div className="highlight-card__title">
           <h3 title={displayTitle}>
@@ -480,6 +499,104 @@ function MediaPreview({ media }: { media: MediaFile }) {
   );
 }
 
+/**
+ * Translucent overlay that plays one scene straight from the source file.
+ * Playback starts at the scene's first frame and pauses on its last one, so no
+ * clip has to be rendered just to preview a boundary.
+ */
+function ScenePreviewModal({
+  scene,
+  media,
+  onClose,
+}: {
+  scene: SceneItem;
+  media: MediaFile;
+  onClose: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const source = convertFileSrc(media.path);
+
+  useEffect(() => {
+    const player = videoRef.current;
+    if (!player) return;
+    const start = scene.startMs / 1000;
+    const end = scene.endMs / 1000;
+
+    const seekToStart = () => {
+      player.currentTime = start;
+      void player.play().catch(() => {
+        // Autoplay can be refused; the controls still allow manual play.
+      });
+    };
+    const stopAtEnd = () => {
+      if (player.currentTime >= end) player.pause();
+    };
+
+    player.addEventListener("loadedmetadata", seekToStart);
+    player.addEventListener("timeupdate", stopAtEnd);
+    return () => {
+      player.removeEventListener("loadedmetadata", seekToStart);
+      player.removeEventListener("timeupdate", stopAtEnd);
+    };
+  }, [scene.startMs, scene.endMs]);
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="preview-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="preview"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Scene preview ${formatDuration(scene.startMs)}`}
+      >
+        <header className="preview__head">
+          <div>
+            <strong>Scene preview</strong>
+            <span>
+              {formatDuration(scene.startMs)} – {formatDuration(scene.endMs)}
+            </span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<X size={16} />}
+            aria-label="Close preview"
+            onClick={onClose}
+          />
+        </header>
+        <div className="preview__stage">
+          <video
+            ref={videoRef}
+            className="preview__video"
+            src={source}
+            controls
+            playsInline
+            preload="metadata"
+          />
+        </div>
+        <footer className="preview__foot">
+          <span title={media.fileName}>{media.fileName}</span>
+          <Button size="sm" variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
 export function ProjectDetail() {
   const activeProjectId = useAppStore((state) => state.activeProjectId);
   const projects = useAppStore((state) => state.projects);
@@ -516,6 +633,7 @@ export function ProjectDetail() {
   const clipsState = useAppStore((state) => state.clipsState);
   const clipsError = useAppStore((state) => state.clipsError);
   const clipOptions = useAppStore((state) => state.clipOptions);
+  const loadClips = useAppStore((state) => state.loadClips);
   const createClipFromHighlight = useAppStore(
     (state) => state.createClipFromHighlight,
   );
@@ -539,6 +657,11 @@ export function ProjectDetail() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pendingRemove, setPendingRemove] = useState<MediaFile | null>(null);
   const [editingClip, setEditingClip] = useState<ClipDetail | null>(null);
+  const [previewScene, setPreviewScene] = useState<SceneItem | null>(null);
+  // Selections are UI-only and default to on: a missing entry means selected.
+  const [sceneSelection, setSceneSelection] = useState<Record<string, boolean>>({});
+  const [highlightSelection, setHighlightSelection] = useState<Record<string, boolean>>({});
+  const [bulkBusy, setBulkBusy] = useState<"scenes" | "highlights" | null>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -636,6 +759,20 @@ export function ProjectDetail() {
     void loadHighlights(selected.id);
   }, [selected?.id, loadTranscript, loadScenes, loadHighlights]);
 
+  // A different file has different scenes and highlights: clear UI-only state.
+  // Adjusting state during render (rather than in an effect) is the documented
+  // React pattern for resetting state when a prop changes, and avoids an extra
+  // render pass with stale selections. The id is normalised to null first:
+  // comparing `undefined` with `null` would never be equal and loop forever.
+  const selectedMediaId = selected?.id ?? null;
+  const [selectionMediaId, setSelectionMediaId] = useState<string | null>(null);
+  if (selectedMediaId !== selectionMediaId) {
+    setSelectionMediaId(selectedMediaId);
+    setSceneSelection({});
+    setHighlightSelection({});
+    setPreviewScene(null);
+  }
+
   const seekTo = (ms: number) => {
     const player =
       viewerRef.current?.querySelector<HTMLMediaElement>("video, audio");
@@ -650,6 +787,79 @@ export function ProjectDetail() {
     const player =
       viewerRef.current?.querySelector<HTMLMediaElement>("video, audio");
     return player ? Math.round(player.currentTime * 1000) : null;
+  };
+
+  // Selections default to on: only an explicit `false` deselects an item.
+  const sceneIsSelected = (id: string) => sceneSelection[id] !== false;
+  const highlightIsSelected = (id: string) => highlightSelection[id] !== false;
+  const selectedScenes = scenes.filter((scene) => sceneIsSelected(scene.id));
+  const selectedHighlights = highlights.filter((highlight) =>
+    highlightIsSelected(highlight.id),
+  );
+  const allScenesSelected =
+    scenes.length > 0 && selectedScenes.length === scenes.length;
+  const allHighlightsSelected =
+    highlights.length > 0 && selectedHighlights.length === highlights.length;
+
+  const toggleAllScenes = (next: boolean) =>
+    setSceneSelection(
+      Object.fromEntries(scenes.map((scene) => [scene.id, next])),
+    );
+  const toggleAllHighlights = (next: boolean) =>
+    setHighlightSelection(
+      Object.fromEntries(highlights.map((highlight) => [highlight.id, next])),
+    );
+
+  const createClipsFromSelection = async (kind: "scenes" | "highlights") => {
+    if (!project || !selected) return;
+    const ranges =
+      kind === "scenes"
+        ? selectedScenes.map((scene, index) => ({
+            startMs: scene.startMs,
+            endMs: scene.endMs,
+            name: `Scene ${index + 1} · ${formatDuration(scene.startMs)}`,
+            title: `Scene ${index + 1}`,
+            description: `Scene from ${formatDuration(scene.startMs)} to ${formatDuration(scene.endMs)}`,
+          }))
+        : selectedHighlights.map((highlight) => ({
+            startMs: highlight.startMs,
+            endMs: highlight.endMs,
+            name: highlight.refinedTitle ?? highlight.title,
+            title: highlight.refinedTitle ?? highlight.title,
+            description: highlight.reason,
+          }));
+    if (ranges.length === 0) return;
+
+    setBulkBusy(kind);
+    let created = 0;
+    try {
+      for (const range of ranges) {
+        await api.createClip({
+          projectId: project.id,
+          mediaId: selected.id,
+          name: range.name,
+          title: range.title,
+          description: range.description,
+          startMs: range.startMs,
+          endMs: range.endMs,
+        });
+        created += 1;
+      }
+      pushToast({
+        kind: "success",
+        title: `${created} clip${created === 1 ? "" : "s"} created`,
+        detail: "They reference the source ranges; nothing was copied.",
+      });
+    } catch (error) {
+      pushToast({
+        kind: "error",
+        title: "Could not create every clip",
+        detail: `${created} created. ${toApiError(error).message}`,
+      });
+    } finally {
+      await loadClips(project.id);
+      setBulkBusy(null);
+    }
   };
 
   const openClip = async (clipId: string) => {
@@ -919,6 +1129,31 @@ export function ProjectDetail() {
               Add another file
             </Button>
           ) : null}
+
+          {media.length > 0 ? (
+            <dl className="media-library__stats" aria-label="Project media totals">
+              <div>
+                <dt>Files</dt>
+                <dd>{media.length}</dd>
+              </div>
+              <div>
+                <dt>Duration</dt>
+                <dd>
+                  {formatDuration(
+                    media.reduce((total, item) => total + (item.durationMs ?? 0), 0),
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Size</dt>
+                <dd>
+                  {formatBytes(
+                    media.reduce((total, item) => total + item.sizeBytes, 0),
+                  )}
+                </dd>
+              </div>
+            </dl>
+          ) : null}
         </aside>
 
         <section className="media-stage">
@@ -1153,35 +1388,88 @@ export function ProjectDetail() {
                       <p className="job-panel__hint">
                         {scenes.length} scene{scenes.length === 1 ? "" : "s"} ·{" "}
                         {scenes.filter((scene) => scene.thumbnailPath).length}{" "}
-                        with sampled frames
+                        with sampled frames · click a frame to preview it
                       </p>
                       <div className="scene-strip">
-                        {scenes.map((scene, index) => (
-                          <button
-                            key={scene.id}
-                            type="button"
-                            className="scene-card"
-                            onClick={() => seekTo(scene.startMs)}
-                            title={`Play from ${formatDuration(scene.startMs)}`}
-                          >
-                            <span className="scene-card__frame">
-                              {scene.thumbnailPath ? (
-                                <img
-                                  src={convertFileSrc(scene.thumbnailPath)}
-                                  alt=""
-                                  loading="lazy"
-                                />
-                              ) : (
-                                <span className="scene-card__placeholder">
-                                  #{index + 1}
+                        {scenes.map((scene, index) => {
+                          const isSelected = sceneIsSelected(scene.id);
+                          return (
+                            <div
+                              key={scene.id}
+                              className={`scene-card ${isSelected ? "" : "scene-card--off"}`.trim()}
+                            >
+                              <button
+                                type="button"
+                                className="scene-card__preview"
+                                onClick={() => setPreviewScene(scene)}
+                                title={`Preview ${formatDuration(scene.startMs)} – ${formatDuration(scene.endMs)}`}
+                              >
+                                <span className="scene-card__frame">
+                                  {scene.thumbnailPath ? (
+                                    <img
+                                      src={convertFileSrc(scene.thumbnailPath)}
+                                      alt=""
+                                      loading="lazy"
+                                    />
+                                  ) : (
+                                    <span className="scene-card__placeholder">
+                                      #{index + 1}
+                                    </span>
+                                  )}
+                                  <span className="scene-card__play" aria-hidden="true">
+                                    <Play size={13} />
+                                  </span>
                                 </span>
-                              )}
-                            </span>
-                            <span className="scene-card__time">
-                              {formatDuration(scene.startMs)}
-                            </span>
-                          </button>
-                        ))}
+                              </button>
+                              <span className="scene-card__foot">
+                                <label className="tile-check tile-check--small">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={(event) =>
+                                      setSceneSelection((current) => ({
+                                        ...current,
+                                        [scene.id]: event.target.checked,
+                                      }))
+                                    }
+                                    aria-label={`Select scene ${index + 1}`}
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  className="scene-card__time"
+                                  onClick={() => seekTo(scene.startMs)}
+                                  title={`Play from ${formatDuration(scene.startMs)}`}
+                                >
+                                  {formatDuration(scene.startMs)}
+                                </button>
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="selection-bar">
+                        <label className="tile-check">
+                          <input
+                            type="checkbox"
+                            checked={allScenesSelected}
+                            onChange={(event) => toggleAllScenes(event.target.checked)}
+                          />
+                          <span>Select all</span>
+                        </label>
+                        <span className="selection-bar__count">
+                          {selectedScenes.length} of {scenes.length} selected
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Scissors size={13} />}
+                          disabled={selectedScenes.length === 0}
+                          loading={bulkBusy === "scenes"}
+                          onClick={() => void createClipsFromSelection("scenes")}
+                        >
+                          Create clips from selected
+                        </Button>
                       </div>
                     </>
                   )}
@@ -1239,18 +1527,52 @@ export function ProjectDetail() {
                       detection is optional and adds the visual signal.
                     </p>
                   ) : (
-                    <div className="highlight-list">
-                      {highlights.map((highlight) => (
-                        <HighlightCard
-                          key={highlight.id}
-                          highlight={highlight}
-                          onSeek={seekTo}
-                          onCreateClip={(item) =>
-                            void createClipFromHighlight(item)
-                          }
-                        />
-                      ))}
-                    </div>
+                    <>
+                      <div className="highlight-list">
+                        {highlights.map((highlight) => (
+                          <HighlightCard
+                            key={highlight.id}
+                            highlight={highlight}
+                            selected={highlightIsSelected(highlight.id)}
+                            onToggle={(next) =>
+                              setHighlightSelection((current) => ({
+                                ...current,
+                                [highlight.id]: next,
+                              }))
+                            }
+                            onSeek={seekTo}
+                            onCreateClip={(item) =>
+                              void createClipFromHighlight(item)
+                            }
+                          />
+                        ))}
+                      </div>
+                      <div className="selection-bar">
+                        <label className="tile-check">
+                          <input
+                            type="checkbox"
+                            checked={allHighlightsSelected}
+                            onChange={(event) =>
+                              toggleAllHighlights(event.target.checked)
+                            }
+                          />
+                          <span>Select all</span>
+                        </label>
+                        <span className="selection-bar__count">
+                          {selectedHighlights.length} of {highlights.length} selected
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<Scissors size={13} />}
+                          disabled={selectedHighlights.length === 0}
+                          loading={bulkBusy === "highlights"}
+                          onClick={() => void createClipsFromSelection("highlights")}
+                        >
+                          Create clips from selected
+                        </Button>
+                      </div>
+                    </>
                   )}
                 </div>
 
@@ -1537,6 +1859,15 @@ export function ProjectDetail() {
         </p>
         <code className="path-block">{pendingRemove?.path}</code>
       </Modal>
+
+      {previewScene && selected ? (
+        <ScenePreviewModal
+          key={previewScene.id}
+          scene={previewScene}
+          media={selected}
+          onClose={() => setPreviewScene(null)}
+        />
+      ) : null}
 
       {editingClip ? (
         <ClipEditorModal

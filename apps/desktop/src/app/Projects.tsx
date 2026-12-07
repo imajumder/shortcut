@@ -48,6 +48,36 @@ export function Projects() {
       </header>
 
       {projects.length > 0 ? (
+        <div className="library-stats" aria-label="Library totals">
+          <div className="library-stat">
+            <span>Projects</span>
+            <strong>{projects.length}</strong>
+          </div>
+          <div className="library-stat">
+            <span>Media files</span>
+            <strong>
+              {projects.reduce((total, project) => total + project.mediaCount, 0)}
+            </strong>
+          </div>
+          <div className="library-stat">
+            <span>Clips</span>
+            <strong>
+              {projects.reduce((total, project) => total + project.clipCount, 0)}
+            </strong>
+          </div>
+          <div className="library-stat">
+            <span>Analysis jobs</span>
+            <strong>
+              {projects.reduce(
+                (total, project) => total + project.analysisJobCount,
+                0,
+              )}
+            </strong>
+          </div>
+        </div>
+      ) : null}
+
+      {projects.length > 0 ? (
         <div className="toolbar">
           <div className="search">
             <Search size={16} aria-hidden="true" />

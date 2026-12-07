@@ -1,14 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { api, toApiError } from "../../services/api";
 import { useAppStore } from "../../stores/appStore";
 import { formatBytes } from "../../utils/format";
-import type {
-  LlmStatus,
-  MediaCapabilities,
-  ModelPreferences,
-  TranscriptionStatus,
-} from "../../types";
 import { Button } from "../common/Button";
 import { Card } from "../common/Card";
 
@@ -40,58 +32,18 @@ export function SystemCheck() {
   const backendError = useAppStore((state) => state.backendError);
   const refreshBackend = useAppStore((state) => state.refreshBackend);
   const setView = useAppStore((state) => state.setView);
+  const report = useAppStore((state) => state.systemCheck);
+  const busy = useAppStore((state) => state.systemCheckBusy);
+  const loadSystemCheck = useAppStore((state) => state.loadSystemCheck);
 
-  const [media, setMedia] = useState<MediaCapabilities | null>(null);
-  const [speech, setSpeech] = useState<TranscriptionStatus | null>(null);
-  const [ranking, setRanking] = useState<LlmStatus | null>(null);
-  const [prefs, setPrefs] = useState<ModelPreferences | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const probe = () =>
-    Promise.allSettled([
-      api.getMediaCapabilities(),
-      api.getTranscriptionStatus(),
-      api.getLlmStatus(),
-      api.getModelPreferences(),
-    ]);
-
-  const apply = useCallback(
-    (
-      results: Awaited<ReturnType<typeof probe>>,
-    ) => {
-      const [mediaResult, speechResult, rankingResult, prefsResult] = results;
-      if (mediaResult.status === "fulfilled") setMedia(mediaResult.value);
-      if (speechResult.status === "fulfilled") setSpeech(speechResult.value);
-      if (rankingResult.status === "fulfilled") setRanking(rankingResult.value);
-      if (prefsResult.status === "fulfilled") setPrefs(prefsResult.value);
-      const failure = results.find((result) => result.status === "rejected");
-      setError(
-        failure && failure.status === "rejected"
-          ? toApiError(failure.reason).message
-          : null,
-      );
-    },
-    [],
-  );
-
-  // State is only written from promise callbacks, never in the effect body.
-  useEffect(() => {
-    let active = true;
-    void probe().then((results) => {
-      if (active) apply(results);
-    });
-    return () => {
-      active = false;
-    };
-  }, [apply, backend?.state]);
-
-  const refresh = useCallback(() => {
-    setBusy(true);
-    void probe()
-      .then(apply)
-      .finally(() => setBusy(false));
-  }, [apply]);
+  // The launch-time probe is owned by the store (`initialize`). Opening this
+  // card again — for example after a trip to Settings — shows the stored
+  // snapshot instead of re-running the probes.
+  const media = report?.media ?? null;
+  const speech = report?.speech ?? null;
+  const ranking = report?.ranking ?? null;
+  const prefs = report?.prefs ?? null;
+  const error = report?.error ?? null;
 
   const engineOnline = backend?.state === "online";
   const hardware = prefs?.hardware ?? null;
@@ -179,8 +131,12 @@ export function SystemCheck() {
           variant="ghost"
           size="sm"
           icon={<RefreshCw size={14} />}
-          onClick={() => void refresh()}
+          onClick={() => {
+            void refreshBackend();
+            void loadSystemCheck(true);
+          }}
           disabled={busy}
+          loading={busy}
         >
           Re-check
         </Button>

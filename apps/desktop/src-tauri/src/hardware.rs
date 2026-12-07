@@ -48,34 +48,19 @@ pub struct ModelCompatibility {
     pub reasons: Vec<String>,
 }
 
-fn vram_from_driver() -> Option<u64> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let output = std::process::Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_VideoController | ForEach-Object { \"{0}|{1}\" -f $_.Name, $_.AdapterRAM }",
-        ])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.lines()
-        .filter_map(|line| line.trim().split_once('|'))
-        .filter_map(|(_, ram)| ram.trim().parse::<u64>().ok())
-        .max()
-}
-
+/// Ask nvidia-smi for the real dedicated VRAM. Only called when an NVIDIA
+/// adapter was reported, and never with a visible console window: spawning a
+/// child process from a GUI app must not flash a terminal on screen.
 fn nvidia_smi_vram() -> Option<u64> {
-    let output = std::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()?;
+    let mut command = std::process::Command::new("nvidia-smi");
+    command.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -95,7 +80,6 @@ pub fn profile() -> HardwareProfile {
 
 fn probe() -> HardwareProfile {
     let caps = capabilities::collect();
-    let driver_vram = vram_from_driver().unwrap_or(0);
     let mut notes = Vec::new();
 
     let mut gpus = Vec::new();
@@ -105,10 +89,12 @@ fn probe() -> HardwareProfile {
         let is_nvidia = vendor.to_ascii_lowercase().contains("nvidia")
             || name.to_ascii_lowercase().contains("nvidia");
         let reported = gpu.total_memory_bytes.unwrap_or(0) / (1024 * 1024);
-        let dedicated = if is_nvidia {
-            nvidia_smi_vram().unwrap_or(driver_vram / (1024 * 1024))
+        // DXGI already reports adapter memory. nvidia-smi is only needed for a
+        // precise figure on NVIDIA hardware, and is queried once per adapter.
+        let smi_vram = if is_nvidia {
+            nvidia_smi_vram().map(|bytes| bytes / (1024 * 1024))
         } else {
-            driver_vram / (1024 * 1024)
+            None
         };
         gpus.push(GpuSummary {
             name: if name.is_empty() {
@@ -117,8 +103,8 @@ fn probe() -> HardwareProfile {
                 name
             },
             vendor,
-            dedicated_vram_mb: dedicated.max(reported),
-            cuda_capable: is_nvidia && nvidia_smi_vram().is_some(),
+            dedicated_vram_mb: smi_vram.unwrap_or(reported),
+            cuda_capable: smi_vram.is_some(),
         });
     }
 

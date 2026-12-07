@@ -649,3 +649,26 @@ working highlights/transcription, a one-click run, and a real model chooser.
   the Shortcut Overview with the engine online and FFmpeg detected, and the
   uninstall removed every installed file while `%LOCALAPPDATA%\ClipForgeAI`
   and the projects folder were preserved.
+
+## 0.2.0 feature pass
+
+Requested follow-ups after the rename pass, all implemented in the 0.2.0 tree:
+
+- Transcription in the packaged app failed with `ONNXRuntimeError NO_SUCHFILE`
+  for faster-whisper's Silero VAD model. `scripts/build-engine.ps1` now collects
+  faster-whisper data, adds `onnxruntime` as a hidden import and fails the build
+  if `silero_vad*.onnx` is missing; `transcription.py` also retries without VAD
+  when the asset cannot be loaded. Covered by a pytest.
+- Scene preview overlay: clicking a scene plays that source range in a
+  translucent modal instead of only seeking the main player.
+- Scene and highlight lists have per-item checkboxes, a select-all toggle (on by
+  default) and a "Create clips from selected" bulk action.
+- Link Socials page added to the sidebar as an empty placeholder.
+- Spacing, settings-card symmetry and motion polish across the UI; all
+  animation is disabled under `prefers-reduced-motion`.
+- Projects page library totals and a Files/Duration/Size summary in the
+  workspace media column.
+
+Verified: typecheck, ESLint, Vite build, 107 Rust tests, 54 Python tests, the
+frozen engine rebuilt with the VAD asset and answering `ping`/`shutdown` over
+the real protocol, and the NSIS installer rebuilt as `Shortcut-Setup-x64.exe`.

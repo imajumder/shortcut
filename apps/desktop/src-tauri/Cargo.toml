@@ -1,6 +1,6 @@
 [package]
 name = "clipforge"
-version = "0.1.1"
+version = "0.2.0"
 description = "Shortcut — local-first AI video clipping"
 authors = ["Shortcut contributors"]
 license = "MIT"

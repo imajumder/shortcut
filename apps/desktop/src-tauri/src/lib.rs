@@ -38,6 +38,11 @@ fn fit_window_to_screen(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    // The window opens maximized; resizing it here would restore it to a
+    // floating size, so the clamp only applies to non-maximized windows.
+    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return;
+    }
     let Ok(Some(monitor)) = window.current_monitor() else {
         return;
     };
@@ -186,6 +191,7 @@ pub fn run() {
             commands::system::get_system_capabilities,
             commands::system::get_backend_status,
             commands::system::ping_backend,
+            commands::system::open_project_repository,
             commands::projects::create_project,
             commands::projects::list_projects,
             commands::projects::reveal_project,

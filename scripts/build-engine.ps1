@@ -25,8 +25,14 @@ if (-not (Test-Path $python)) {
 Push-Location $engineDir
 try {
     Write-Host "Freezing the AI engine with PyInstaller..." -ForegroundColor Cyan
+    # faster-whisper loads its Silero VAD model from package data at runtime.
+    # Without --collect-data the frozen engine fails every transcription with
+    # ONNXRuntimeError NO_SUCHFILE (silero_vad*.onnx). onnxruntime is imported
+    # lazily by faster-whisper, so it must be a hidden import as well.
     & $python -m PyInstaller --noconfirm --clean --onedir --name clipforge-engine `
         --paths src --distpath dist --workpath build --specpath build `
+        --collect-data faster_whisper `
+        --hidden-import onnxruntime `
         packaging\engine_entry.py
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller failed with exit code $LASTEXITCODE."
@@ -41,6 +47,14 @@ if (-not (Test-Path $exe)) {
     throw "PyInstaller reported success but $exe is missing."
 }
 
+# The VAD model is data, not code: a bundle that silently omits it starts fine
+# and only fails when a user runs transcription. Fail the build instead.
+$vadAsset = Get-ChildItem -Path (Join-Path $engineDir "dist\clipforge-engine") -Recurse -File -Filter "silero_vad*.onnx" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $vadAsset) {
+    throw "The frozen engine is missing faster-whisper's Silero VAD model (silero_vad*.onnx). Transcription would fail at runtime."
+}
+
 Write-Host ""
 Write-Host "Engine sidecar built: $exe" -ForegroundColor Green
+Write-Host "Silero VAD asset bundled: $($vadAsset.FullName)" -ForegroundColor Green
 Write-Host "Release packaging must copy the whole dist\clipforge-engine folder." -ForegroundColor DarkGray

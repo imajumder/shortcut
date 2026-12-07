@@ -11,6 +11,7 @@ duration: real work completed, not an estimate.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import wave
@@ -19,9 +20,22 @@ from typing import Any, Iterable
 
 from clipforge.jobs import JobCancelled, JobContext, JobError
 
+logger = logging.getLogger(__name__)
+
 SAMPLE_RATE = 16_000
 SAMPLE_WIDTH = 2
 CHANNELS = 1
+
+
+def _is_vad_asset_error(error: Exception) -> bool:
+    """True when faster-whisper could not load its bundled Silero VAD model.
+
+    A frozen sidecar can miss the ONNX asset. Falling back to a VAD-less pass
+    keeps transcription working instead of failing the whole job, and the
+    warning makes the packaging defect visible in the log.
+    """
+    message = f"{type(error).__name__}: {error}".lower()
+    return "silero" in message or ("onnx" in message and "no_suchfile" in message)
 
 
 def read_wav(path: Path) -> tuple[Any, float]:
@@ -134,7 +148,22 @@ def transcribe(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     except (JobError, JobCancelled):
         raise
     except Exception as error:  # noqa: BLE001 - model runtimes raise many types
-        raise JobError(f"Transcription failed: {error}") from error
+        if not _is_vad_asset_error(error):
+            raise JobError(f"Transcription failed: {error}") from error
+        logger.warning("Silero VAD is unavailable (%s); retrying without it.", error)
+        try:
+            segments, info = model.transcribe(
+                samples,
+                beam_size=1,
+                vad_filter=False,
+                language=language or None,
+            )
+            total = float(getattr(info, "duration", 0.0) or decoded_duration or 0.0)
+            records = _collect(ctx, segments, total)
+        except (JobError, JobCancelled):
+            raise
+        except Exception as retry_error:  # noqa: BLE001 - model runtimes raise many types
+            raise JobError(f"Transcription failed: {retry_error}") from retry_error
 
     ctx.progress(1.0, "done")
     return {

@@ -23,10 +23,6 @@ const RATING_LABEL: Record<CompatibilityRating, string> = {
   insufficient: "Not enough memory",
 };
 
-function mergeModel(current: ModelStatus[], next: ModelStatus): ModelStatus[] {
-  return current.map((model) => (model.id === next.id ? next : model));
-}
-
 function statusBadge(model: ModelStatus): { className: string; label: string } {
   if (model.installed) return { className: "job-badge--completed", label: "Installed" };
   if (model.installing) {
@@ -50,58 +46,59 @@ function statusBadge(model: ModelStatus): { className: string; label: string } {
  */
 export function ModelsPanel() {
   const pushToast = useAppStore((state) => state.pushToast);
-  const [models, setModels] = useState<ModelStatus[]>([]);
-  const [prefs, setPrefs] = useState<ModelPreferences | null>(null);
-  const [loading, setLoading] = useState(true);
+  // The catalog is loaded during the boot sequence (appStore.initialize), so
+  // this panel renders real rows immediately instead of a spinner.
+  const models = useAppStore((state) => state.models);
+  const modelsState = useAppStore((state) => state.modelsState);
+  const modelsError = useAppStore((state) => state.modelsError);
+  const loadModels = useAppStore((state) => state.loadModels);
+  const mergeModelStatus = useAppStore((state) => state.mergeModelStatus);
+  // The system check already read the preferences at launch; use that snapshot
+  // until a fresh read arrives.
+  const [prefs, setPrefs] = useState<ModelPreferences | null>(
+    () => useAppStore.getState().systemCheck?.prefs ?? null,
+  );
+  const loading = modelsState === "loading";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [gpuWarning, setGpuWarning] = useState(false);
   const [customModel, setCustomModel] = useState("");
 
-  const load = useCallback(async () => {
+  const loadPrefs = useCallback(async () => {
     try {
-      const [nextModels, nextPrefs] = await Promise.all([
-        api.listModels(),
-        api.getModelPreferences(),
-      ]);
-      setModels(nextModels);
+      const nextPrefs = await api.getModelPreferences();
       setPrefs(nextPrefs);
       setError(null);
     } catch (loadError) {
       setError(toApiError(loadError).message);
-    } finally {
-      setLoading(false);
     }
   }, []);
 
   const refresh = useCallback(() => {
-    setLoading(true);
-    void load();
-  }, [load]);
+    void loadModels();
+    void loadPrefs();
+  }, [loadModels, loadPrefs]);
 
   // Initial read lives in the promise callbacks so mount never sets state
   // synchronously.
   useEffect(() => {
     let active = true;
-    Promise.all([api.listModels(), api.getModelPreferences()]).then(
-      ([nextModels, nextPrefs]) => {
-        if (!active) return;
-        setModels(nextModels);
-        setPrefs(nextPrefs);
-        setError(null);
-        setLoading(false);
-      },
-      (loadError: unknown) => {
-        if (!active) return;
-        setError(toApiError(loadError).message);
-        setLoading(false);
-      },
-    );
+    if (useAppStore.getState().models.length === 0) void loadModels();
+    if (!useAppStore.getState().systemCheck?.prefs) {
+      api.getModelPreferences().then(
+        (nextPrefs) => {
+          if (active) setPrefs(nextPrefs);
+        },
+        (loadError: unknown) => {
+          if (active) setError(toApiError(loadError).message);
+        },
+      );
+    }
 
     let unlisten: (() => void) | undefined;
     let disposed = false;
     void listen<ModelStatus>("model://updated", (event) => {
-      setModels((current) => mergeModel(current, event.payload));
+      mergeModelStatus(event.payload);
     }).then((stop) => {
       if (disposed) stop();
       else unlisten = stop;
@@ -112,7 +109,7 @@ export function ModelsPanel() {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [loadModels, mergeModelStatus]);
 
   const ratings = useMemo(() => {
     const map = new Map<string, ModelCompatibility>();
@@ -124,7 +121,7 @@ export function ModelsPanel() {
     setBusy(modelId);
     try {
       const status = await action();
-      setModels((current) => mergeModel(current, status));
+      mergeModelStatus(status);
     } catch (actionError) {
       pushToast({
         kind: "error",
@@ -316,7 +313,7 @@ export function ModelsPanel() {
   };
 
   return (
-    <Card className="panel settings-span-2">
+    <Card className="panel">
       <div className="panel__header">
         <div className="panel__title">
           <Download size={18} />
@@ -333,7 +330,11 @@ export function ModelsPanel() {
         </Button>
       </div>
 
-      {error ? <p className="notice notice--error notice--inline">{error}</p> : null}
+      {error ?? modelsError ? (
+        <p className="notice notice--error notice--inline">
+          {error ?? modelsError}
+        </p>
+      ) : null}
 
       <div className="hardware-bar">
         <div className="hardware-bar__item">

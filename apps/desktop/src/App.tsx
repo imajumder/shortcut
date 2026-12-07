@@ -1,24 +1,39 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/layout/Sidebar";
+import { BootSplash } from "./components/common/BootSplash";
 import { ToastHost } from "./components/common/ToastHost";
 import { CreateProjectModal } from "./components/dashboard/CreateProjectModal";
 import { Dashboard } from "./app/Dashboard";
 import { Projects } from "./app/Projects";
 import { ProjectDetail } from "./app/ProjectDetail";
 import { Settings } from "./app/Settings";
+import { Socials } from "./app/Socials";
 import { useAppStore } from "./stores/appStore";
 import type { BackendStatus } from "./types";
 
 export default function App() {
   const view = useAppStore((state) => state.view);
-  const initialize = useAppStore((state) => state.initialize);
+  const booted = useAppStore((state) => state.booted);
   const setBackendStatus = useAppStore((state) => state.setBackendStatus);
   const openCreateModal = useAppStore((state) => state.openCreateModal);
+  const mainRef = useRef<HTMLElement>(null);
 
+  // Keep the splash mounted for one short crossfade once the boot sequence
+  // finishes, instead of swapping it out in a single frame.
+  const [splashGone, setSplashGone] = useState(false);
   useEffect(() => {
-    void initialize();
-  }, [initialize]);
+    if (!booted) return;
+    const timer = window.setTimeout(() => setSplashGone(true), 420);
+    return () => window.clearTimeout(timer);
+  }, [booted]);
+
+  // A new screen always starts at the top. Without this, switching views while
+  // scrolled down leaves the scroll position past the (shorter) new content,
+  // which the browser then clamps, making the page jump upwards.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [view]);
 
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
@@ -49,16 +64,22 @@ export default function App() {
   }, [openCreateModal]);
 
   return (
-    <div className="app-shell">
-      <Sidebar />
-      <main className="app-main">
-        {view === "dashboard" ? <Dashboard /> : null}
-        {view === "projects" ? <Projects /> : null}
-        {view === "project" ? <ProjectDetail /> : null}
-        {view === "settings" ? <Settings /> : null}
-      </main>
-      <CreateProjectModal />
-      <ToastHost />
-    </div>
+    <>
+      {!splashGone ? <BootSplash leaving={booted} /> : null}
+      {booted ? (
+        <div className="app-shell app-shell--ready">
+          <Sidebar />
+          <main className="app-main" ref={mainRef}>
+            {view === "dashboard" ? <Dashboard /> : null}
+            {view === "projects" ? <Projects /> : null}
+            {view === "project" ? <ProjectDetail /> : null}
+            {view === "settings" ? <Settings /> : null}
+            {view === "socials" ? <Socials /> : null}
+          </main>
+          <CreateProjectModal />
+          <ToastHost />
+        </div>
+      ) : null}
+    </>
   );
 }

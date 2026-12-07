@@ -2,15 +2,18 @@ import {
   FolderKanban,
   LayoutDashboard,
   Settings2,
+  Share2,
   type LucideIcon,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
+import { api } from "../../services/api";
 import type { View } from "../../types";
 
 const NAV_ITEMS: Array<{ view: View; label: string; icon: LucideIcon }> = [
   { view: "dashboard", label: "Home", icon: LayoutDashboard },
   { view: "projects", label: "Projects", icon: FolderKanban },
   { view: "settings", label: "Settings", icon: Settings2 },
+  { view: "socials", label: "Link Socials", icon: Share2 },
 ];
 
 export function Sidebar() {
@@ -22,8 +25,9 @@ export function Sidebar() {
     <aside className="sidebar">
       <button
         className="brand"
-        onClick={() => setView("dashboard")}
-        aria-label="Shortcut home"
+        onClick={() => void api.openProjectRepository()}
+        aria-label="Open the Shortcut repository on GitHub"
+        title="github.com/imajumder/shortcut"
         type="button"
       >
         <img src="/clipforge-mark.svg" alt="" className="brand__mark" />
@@ -56,7 +60,7 @@ export function Sidebar() {
 
       <div className="sidebar__footer">
         <p className="sidebar__privacy">Your media stays on this computer.</p>
-        <span className="sidebar__version">Version {appInfo?.version ?? "0.1.1"}</span>
+        <span className="sidebar__version">Version {appInfo?.version ?? "0.2.0"}</span>
       </div>
     </aside>
   );

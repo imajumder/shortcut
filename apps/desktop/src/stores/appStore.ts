@@ -13,10 +13,12 @@ import type {
   JobRecord,
   LlmStatus,
   MediaFile,
+  ModelStatus,
   PipelineRecord,
   Project,
   SceneItem,
   SystemCapabilities,
+  SystemCheckReport,
   ToastMessage,
   TranscriptRecord,
   TranscriptionStatus,
@@ -74,6 +76,10 @@ interface AppStore {
 
   llmStatus: LlmStatus | null;
 
+  models: ModelStatus[];
+  modelsState: LoadState;
+  modelsError: string | null;
+
   pipelines: PipelineRecord[];
   pipelinesState: LoadState;
   pipelinesError: string | null;
@@ -87,15 +93,22 @@ interface AppStore {
   capabilitiesState: LoadState;
   capabilitiesError: string | null;
 
+  systemCheck: SystemCheckReport | null;
+  systemCheckState: LoadState;
+  systemCheckBusy: boolean;
+
   backend: BackendStatus | null;
   backendError: string | null;
 
   toasts: ToastMessage[];
 
+  booted: boolean;
+
   initialize: () => Promise<void>;
   loadProjects: () => Promise<void>;
   loadAppInfo: () => Promise<void>;
   loadCapabilities: () => Promise<void>;
+  loadSystemCheck: (force?: boolean) => Promise<void>;
   refreshBackend: () => Promise<void>;
   createProject: (input: CreateProjectInput) => Promise<Project | null>;
   openProject: (projectId: string) => Promise<void>;
@@ -115,6 +128,8 @@ interface AppStore {
   loadClips: (projectId?: string) => Promise<void>;
   loadLlmStatus: () => Promise<void>;
   setLlmRankingEnabled: (enabled: boolean) => Promise<void>;
+  loadModels: () => Promise<void>;
+  mergeModelStatus: (model: ModelStatus) => void;
   loadPipelines: (projectId?: string) => Promise<void>;
   startPipeline: (mediaId: string) => Promise<void>;
   cancelPipeline: (pipelineId: string) => Promise<void>;
@@ -190,6 +205,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   llmStatus: null,
 
+  models: [],
+  modelsState: "idle",
+  modelsError: null,
+
   pipelines: [],
   pipelinesState: "idle",
   pipelinesError: null,
@@ -203,18 +222,28 @@ export const useAppStore = create<AppStore>((set, get) => ({
   capabilitiesState: "idle",
   capabilitiesError: null,
 
+  systemCheck: null,
+  systemCheckState: "idle",
+  systemCheckBusy: false,
+
   backend: null,
   backendError: null,
 
   toasts: [],
+  booted: false,
 
   initialize: async () => {
     await Promise.allSettled([
       get().loadAppInfo(),
       get().loadProjects(),
       get().loadCapabilities(),
+      get().loadSystemCheck(),
+      get().loadModels(),
       get().refreshBackend(),
     ]);
+    // Launch sequence (including the system check) is finished; the UI may
+    // now be shown. The stored report stays until "Re-check".
+    set({ booted: true });
   },
 
   loadProjects: async () => {
@@ -248,6 +277,43 @@ export const useAppStore = create<AppStore>((set, get) => ({
         capabilitiesError: toApiError(error).message,
       });
     }
+  },
+
+  /**
+   * Probes the engine-adjacent requirements once and keeps the answer.
+   * Switching screens must not re-probe: the report is a launch-time snapshot
+   * and only `loadSystemCheck(true)` (the "Re-check" button) refreshes it.
+   */
+  loadSystemCheck: async (force = false) => {
+    if (!force) {
+      const { systemCheckState } = get();
+      if (systemCheckState === "ready" || systemCheckState === "loading") return;
+    }
+    set({ systemCheckState: "loading", systemCheckBusy: true });
+    const [media, speech, ranking, prefs] = await Promise.allSettled([
+      api.getMediaCapabilities(),
+      api.getTranscriptionStatus(),
+      api.getLlmStatus(),
+      api.getModelPreferences(),
+    ]);
+    const failure = [media, speech, ranking, prefs].find(
+      (result) => result.status === "rejected",
+    );
+    set({
+      systemCheck: {
+        media: media.status === "fulfilled" ? media.value : null,
+        speech: speech.status === "fulfilled" ? speech.value : null,
+        ranking: ranking.status === "fulfilled" ? ranking.value : null,
+        prefs: prefs.status === "fulfilled" ? prefs.value : null,
+        error:
+          failure && failure.status === "rejected"
+            ? toApiError(failure.reason).message
+            : null,
+        checkedAt: Date.now(),
+      },
+      systemCheckState: "ready",
+      systemCheckBusy: false,
+    });
   },
 
   refreshBackend: async () => {
@@ -656,6 +722,27 @@ export const useAppStore = create<AppStore>((set, get) => ({
       set({ llmStatus: null });
     }
   },
+
+  /**
+   * The model catalog is part of the boot sequence (like the system check), so
+   * Settings → Models renders instantly with real data instead of a spinner.
+   */
+  loadModels: async () => {
+    if (get().modelsState === "loading") return;
+    set({ modelsState: "loading", modelsError: null });
+    try {
+      const models = await api.listModels();
+      set({ models, modelsState: "ready" });
+    } catch (error) {
+      set({ modelsState: "error", modelsError: toApiError(error).message });
+    }
+  },
+
+  mergeModelStatus: (model) =>
+    set((state) => ({
+      models: state.models.map((entry) => (entry.id === model.id ? model : entry)),
+      modelsState: "ready",
+    })),
 
   setLlmRankingEnabled: async (enabled) => {
     try {

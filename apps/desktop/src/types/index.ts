@@ -1,4 +1,4 @@
-export type View = "dashboard" | "projects" | "project" | "settings";
+export type View = "dashboard" | "projects" | "project" | "settings" | "socials";
 
 export type BackendState = "starting" | "online" | "offline" | "crashed";
 
@@ -361,6 +361,20 @@ export interface LlmStatus {
   modelPath: string | null;
   rankingEnabled: boolean;
   reason: string | null;
+}
+
+/**
+ * One merged read-out of everything the app needs before an analysis job can
+ * start. It is produced once at launch and kept in the store so switching
+ * screens never re-runs the probes; only the "Re-check" button refreshes it.
+ */
+export interface SystemCheckReport {
+  media: MediaCapabilities | null;
+  speech: TranscriptionStatus | null;
+  ranking: LlmStatus | null;
+  prefs: ModelPreferences | null;
+  error: string | null;
+  checkedAt: number;
 }
 
 export type PipelineStatus = "running" | "completed" | "failed" | "cancelled";

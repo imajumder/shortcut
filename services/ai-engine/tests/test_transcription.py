@@ -135,6 +135,40 @@ def test_transcribe_rejects_missing_inputs(tmp_path: Path) -> None:
         )
 
 
+def test_transcribe_retries_without_vad_when_asset_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    audio = tmp_path / "audio.wav"
+    write_wav(audio, seconds=2.0)
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+
+    class VadlessModel:
+        def __init__(self) -> None:
+            self.calls: list[bool] = []
+
+        def transcribe(self, samples: Any, **kwargs: Any) -> Any:
+            self.calls.append(bool(kwargs["vad_filter"]))
+            if kwargs["vad_filter"]:
+                raise RuntimeError(
+                    "[ONNXRuntimeError] : 3 : NO_SUCHFILE : Load model from "
+                    "silero_vad_v6.onnx failed: File doesn't exist"
+                )
+            return iter([FakeSegment(0.0, 2.0, " hello")]), FakeInfo()
+
+    model = VadlessModel()
+    monkeypatch.setattr(transcription, "_load_model", lambda _path, device="cpu": model)
+
+    events, emit = collector()
+    result = transcribe(
+        context(emit),
+        {"audioPath": str(audio), "modelPath": str(model_dir)},
+    )
+
+    assert model.calls == [True, False]
+    assert result["text"] == "hello"
+
+
 def test_transcribe_is_cancellable_between_segments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

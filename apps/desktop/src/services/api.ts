@@ -42,6 +42,9 @@ export const api = {
 
   pingBackend: () => invoke<BackendPing>("ping_backend"),
 
+  /** Opens the project's GitHub repository in the default browser. */
+  openProjectRepository: () => invoke<void>("open_project_repository"),
+
   listProjects: () => invoke<Project[]>("list_projects"),
 
   createProject: (input: CreateProjectInput) =>

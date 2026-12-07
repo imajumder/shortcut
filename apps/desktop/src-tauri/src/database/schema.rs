@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -57,6 +57,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 5)?;
         transaction.commit()?;
         version = 5;
+    }
+
+    if version < 6 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V6)?;
+        transaction.pragma_update(None, "user_version", 6)?;
+        transaction.commit()?;
+        version = 6;
     }
 
     Ok(version)
@@ -284,6 +292,28 @@ CREATE TABLE pipeline_runs (
 
 CREATE INDEX idx_pipelines_project ON pipeline_runs(project_id, status);
 CREATE INDEX idx_pipelines_media ON pipeline_runs(media_id, status);
+"#;
+
+/// v6 records every file found in the watch folder so a video is processed
+/// exactly once, and its outcome (pipeline, delivery, error) survives restarts.
+const SCHEMA_V6: &str = r#"
+CREATE TABLE watched_files (
+    id            TEXT PRIMARY KEY,
+    path          TEXT NOT NULL UNIQUE,
+    size_bytes    INTEGER NOT NULL DEFAULT 0,
+    modified_at   TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'pending',
+    pipeline_id   TEXT,
+    project_id    TEXT,
+    media_id      TEXT,
+    clips_saved   INTEGER NOT NULL DEFAULT 0,
+    error_message TEXT,
+    discovered_at TEXT NOT NULL,
+    processed_at  TEXT,
+    CHECK (status IN ('pending','processing','completed','failed','skipped'))
+);
+
+CREATE INDEX idx_watched_status ON watched_files(status, discovered_at);
 "#;
 
 #[cfg(test)]

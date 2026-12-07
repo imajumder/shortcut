@@ -1,4 +1,5 @@
 mod automation;
+mod automation_center;
 mod capabilities;
 mod captions;
 mod commands;
@@ -19,9 +20,14 @@ mod time;
 
 use std::sync::Arc;
 
-use tauri::{Manager, RunEvent};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
+use tauri::tray::{TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_log::{Target, TargetKind};
 
+use crate::automation_center::{
+    AutomationCenter, AutomationCenterSettings,
+};
 use crate::models::ModelManager;
 use crate::paths::AppPaths;
 use database::Database;
@@ -29,6 +35,122 @@ use pipelines::PipelineManager;
 use process::BackendManager;
 use render::ExportManager;
 use state::AppState;
+
+/// The tray menu checkbox kept in sync with the background setting.
+pub struct TrayHandle {
+    pub background: CheckMenuItem<tauri::Wry>,
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn set_background_mode(app: &AppHandle, enabled: bool) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(settings) = state
+        .db
+        .with_connection(AutomationCenterSettings::load)
+    else {
+        return;
+    };
+    let next = AutomationCenterSettings {
+        background_enabled: enabled,
+        ..settings
+    };
+    let now = crate::time::now_rfc3339();
+    match state.db.with_connection(|connection| next.save(connection, &now)) {
+        Ok(()) => {
+            if let Some(tray) = app.try_state::<TrayHandle>() {
+                let _ = tray.background.set_checked(enabled);
+            }
+        }
+        Err(error) => {
+            log::warn!("Could not change the background mode: {error}");
+            // Keep the tray checkbox truthful: the setting did not change.
+            if let Some(tray) = app.try_state::<TrayHandle>() {
+                let _ = tray.background.set_checked(!enabled);
+            }
+        }
+    }
+}
+
+/// Build the tray icon. It stays visible in the notification area, which is
+/// what lets background mode keep running with the window closed.
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let enabled = app
+        .try_state::<AppState>()
+        .map(|state| state.automation.background_enabled())
+        .unwrap_or(false);
+
+    let show = MenuItem::with_id(app, "show", "Open Shortcut", true, None::<&str>)?;
+    let background = CheckMenuItem::with_id(
+        app,
+        "background",
+        "Run in background",
+        true,
+        enabled,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &background, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("shortcut")
+        .tooltip("Shortcut")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_main_window(app),
+            "background" => {
+                let current = app
+                    .try_state::<AppState>()
+                    .map(|state| state.automation.background_enabled())
+                    .unwrap_or(false);
+                set_background_mode(app, !current);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::DoubleClick { .. } = event {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    app.manage(TrayHandle { background });
+    Ok(())
+}
+
+/// Closing the window hides it while background mode is on, so scheduled
+/// processing keeps running. Otherwise the app exits normally.
+fn setup_close_to_tray(app: &tauri::App) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let handle = app.handle().clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            let enabled = handle
+                .try_state::<AppState>()
+                .map(|state| state.automation.background_enabled())
+                .unwrap_or(false);
+            if enabled {
+                api.prevent_close();
+                if let Some(window) = handle.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
+        }
+    });
+}
 
 /// Keep the window inside the screen. A 1440x900 window is larger than a
 /// 1920x1200 desktop at 150% scaling, and the OS does not shrink it for us, so
@@ -173,7 +295,17 @@ pub fn run() {
                     Err(error) => log::warn!("AI engine handshake failed: {error}"),
                 })?;
 
+            // The watcher shares the pipeline manager; it only acts when the
+            // user enabled background mode in Automate.
+            let automation = AutomationCenter::start(
+                app.handle().clone(),
+                database.clone(),
+                Arc::clone(&pipelines),
+                paths.projects_root.clone(),
+            );
+
             app.manage(AppState {
+                app_handle: app.handle().clone(),
                 paths,
                 db: database,
                 backend,
@@ -181,7 +313,11 @@ pub fn run() {
                 exports,
                 models,
                 pipelines,
+                automation,
             });
+
+            setup_tray(app)?;
+            setup_close_to_tray(app);
 
             log::info!("Shortcut {} started.", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -193,6 +329,7 @@ pub fn run() {
             commands::system::ping_backend,
             commands::system::open_project_repository,
             commands::projects::create_project,
+            commands::projects::delete_project,
             commands::projects::list_projects,
             commands::projects::reveal_project,
             commands::projects::reveal_app_path,
@@ -238,6 +375,14 @@ pub fn run() {
             commands::pipelines::cancel_pipeline,
             commands::pipelines::get_automation_settings,
             commands::pipelines::set_automation_settings,
+            commands::automation_center::get_automation_center_settings,
+            commands::automation_center::set_automation_center_settings,
+            commands::automation_center::list_watched_files,
+            commands::automation_center::scan_watch_folder_now,
+            commands::automation_center::get_youtube_status,
+            commands::automation_center::save_youtube_credentials,
+            commands::automation_center::clear_youtube_credentials,
+            commands::automation_center::verify_youtube,
         ]);
 
     let app = builder

@@ -14,6 +14,7 @@ export function Projects() {
   const openCreateModal = useAppStore((state) => state.openCreateModal);
   const openProject = useAppStore((state) => state.openProject);
   const revealProject = useAppStore((state) => state.revealProject);
+  const removeProject = useAppStore((state) => state.removeProject);
 
   const [query, setQuery] = useState("");
 
@@ -132,6 +133,7 @@ export function Projects() {
               project={project}
               onOpen={(id) => void openProject(id)}
               onReveal={(id) => void revealProject(id)}
+              onDelete={removeProject}
             />
           ))}
           <button

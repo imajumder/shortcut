@@ -174,6 +174,15 @@ pub fn has_active_for_media(connection: &Connection, media_id: &str) -> AppResul
     Ok(count > 0)
 }
 
+pub fn has_active_for_project(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM pipeline_runs WHERE project_id = ?1 AND status = 'running'",
+        [project_id],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
 pub fn recover_interrupted(connection: &Connection, now: &str) -> AppResult<usize> {
     let changed = connection.execute(
         "UPDATE pipeline_runs

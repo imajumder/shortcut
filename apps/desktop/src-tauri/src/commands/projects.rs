@@ -90,6 +90,50 @@ fn display_path(path: &Path) -> String {
         .into_owned()
 }
 
+/// Remove a project from the library. With `delete_files` the project folder
+/// goes to the Windows Recycle Bin (recoverable), never a hard delete.
+#[tauri::command]
+pub fn delete_project(
+    state: State<'_, AppState>,
+    project_id: String,
+    delete_files: bool,
+) -> AppResult<()> {
+    let directory = state
+        .db
+        .with_connection(|connection| database::projects::directory(connection, &project_id))?;
+
+    let busy = state.db.with_connection(|connection| {
+        Ok::<bool, crate::error::AppError>(
+            database::jobs::has_active_for_project(connection, &project_id)?
+                || database::pipelines::has_active_for_project(connection, &project_id)?,
+        )
+    })?;
+    if busy {
+        return Err(AppError::conflict(
+            "This project is still processing. Stop its jobs before deleting it.",
+        ));
+    }
+
+    if delete_files {
+        let path = PathBuf::from(&directory);
+        if path.exists() {
+            trash::delete(&path).map_err(|error| {
+                AppError::internal(format!(
+                    "Could not move the project folder to the Recycle Bin: {error}"
+                ))
+            })?;
+        }
+    }
+
+    let deleted = state
+        .db
+        .with_connection(|connection| database::projects::delete(connection, &project_id))?;
+    if !deleted {
+        return Err(AppError::not_found("That project no longer exists."));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn create_project(input: CreateProjectInput, state: State<'_, AppState>) -> AppResult<Project> {
     create_project_inner(
@@ -102,8 +146,9 @@ pub fn create_project(input: CreateProjectInput, state: State<'_, AppState>) -> 
 }
 
 /// Core project creation, independent of Tauri so it can be integration-tested
-/// against a real temporary database and directory tree.
-fn create_project_inner(
+/// against a real temporary database and directory tree. Also used by the
+/// automation watcher to create its managed project.
+pub(crate) fn create_project_inner(
     raw_name: &str,
     description: Option<String>,
     parent_directory: Option<&str>,

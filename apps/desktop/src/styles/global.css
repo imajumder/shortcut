@@ -49,12 +49,15 @@
 
 * {
   box-sizing: border-box;
+  /* No rubber-band / bounce on any scroll container. */
+  overscroll-behavior: none;
 }
 
 html,
 body,
 #root {
   height: 100%;
+  overscroll-behavior: none;
 }
 
 body {
@@ -122,9 +125,10 @@ button:disabled {
   overflow-y: auto;
   overflow-x: hidden;
   min-width: 0;
-  /* Never chain the scroll into the window and never let the browser "anchor"
-     the position when content above changes height (images, panels). */
-  overscroll-behavior: contain;
+  /* Never chain the scroll into the window (no rubber-band bounce) and never
+     let the browser "anchor" the position when content above changes height
+     (images, panels). */
+  overscroll-behavior: none;
   overflow-anchor: none;
 }
 
@@ -1350,20 +1354,20 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  align-self: stretch;
+  align-self: start;
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg-raised);
 }
 
-/* Totals sit at the bottom of the column, so a project with one file does not
-   leave a tall empty panel next to the stage. */
+/* Totals follow the list: the column ends with its content instead of
+   stretching to the height of the analysis stage. */
 .media-library__stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin: auto 0 0;
+  margin: 0;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
@@ -1433,10 +1437,9 @@ button:disabled {
 
 .media-list {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: 4px;
-  min-height: 0;
+  max-height: 420px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
@@ -1642,6 +1645,58 @@ button:disabled {
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--border);
+}
+
+/* Workspace tabs: the player and metadata stay visible, and exactly one
+   analysis panel is shown below them. */
+.panel-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-top: 14px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+}
+
+.panel-tabs__item {
+  flex: 1 1 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.panel-tabs__item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+
+.panel-tabs__item.is-active {
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.media-stage__info .job-panel {
+  display: none;
+}
+
+.media-stage__info[data-active-panel="scan"] .job-panel[data-panel="scan"],
+.media-stage__info[data-active-panel="transcript"] .job-panel[data-panel="transcript"],
+.media-stage__info[data-active-panel="scenes"] .job-panel[data-panel="scenes"],
+.media-stage__info[data-active-panel="highlights"] .job-panel[data-panel="highlights"],
+.media-stage__info[data-active-panel="clips"] .job-panel[data-panel="clips"],
+.media-stage__info[data-active-panel="exports"] .job-panel[data-panel="exports"],
+.media-stage__info[data-active-panel="processing"] .job-panel[data-panel="processing"] {
+  display: flex;
 }
 
 .job-panel__head {
@@ -3411,6 +3466,48 @@ button:disabled {
   white-space: nowrap;
 }
 
+.preview__empty {
+  margin: 0;
+  padding: 48px 24px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* A crashed panel: readable message instead of a blank window */
+.error-boundary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 24px;
+}
+
+.error-boundary__head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--warning);
+}
+
+.error-boundary__head h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.error-boundary__message {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.error-boundary__actions {
+  display: flex;
+  gap: 8px;
+}
+
 /* Checkboxes on scene and highlight tiles */
 .tile-check {
   display: inline-flex;
@@ -3637,3 +3734,230 @@ button:disabled {
     transform: none;
   }
 }
+
+/* ============================================================
+   Automate page
+   ============================================================ */
+
+.automate-master {
+  margin-bottom: 16px;
+}
+
+.automate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  transition: opacity 160ms ease;
+}
+
+/* Everything except the master switch is grayed out until background mode is
+   on, as requested; the fieldset's disabled attribute also blocks input. */
+.automate-body:disabled {
+  opacity: 0.45;
+}
+
+.toggle-row--strong strong {
+  font-size: 14px;
+}
+
+.panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choice-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.choice-row:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.choice-row--disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.choice-row input {
+  margin-top: 2px;
+}
+
+.choice-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.choice-row strong {
+  font-size: 12.5px;
+}
+
+.choice-row span span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+
+.schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.schedule-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.schedule-row .input[type="time"] {
+  width: 140px;
+}
+
+.schedule-row__count {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.schedule-row__count .input {
+  width: 90px;
+}
+
+.field--grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity-row {
+  display: flex;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.activity-row__icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-muted);
+}
+
+.activity-row--completed .activity-row__icon {
+  color: var(--success);
+}
+
+.activity-row--failed .activity-row__icon {
+  color: var(--error);
+}
+
+.activity-row--processing .activity-row__icon {
+  color: var(--accent);
+  animation: spin 1.4s linear infinite;
+}
+
+.activity-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.activity-row__main strong {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-row__main span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.activity-row__error {
+  color: var(--error) !important;
+}
+
+.social-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.social-card + .social-card {
+  margin-top: 10px;
+}
+
+.social-card--muted {
+  opacity: 0.6;
+}
+
+.social-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.social-card__head svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.social-card__head div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.social-card__head strong {
+  font-size: 13px;
+}
+
+.social-card__head span {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.social-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+

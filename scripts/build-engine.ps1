@@ -29,10 +29,13 @@ try {
     # Without --collect-data the frozen engine fails every transcription with
     # ONNXRuntimeError NO_SUCHFILE (silero_vad*.onnx). onnxruntime is imported
     # lazily by faster-whisper, so it must be a hidden import as well.
+    # llama_cpp loads its own DLLs from llama_cpp/lib at import time; without
+    # --collect-all the frozen ranker dies with FileNotFoundError on that folder.
     & $python -m PyInstaller --noconfirm --clean --onedir --name clipforge-engine `
         --paths src --distpath dist --workpath build --specpath build `
         --collect-data faster_whisper `
         --hidden-import onnxruntime `
+        --collect-all llama_cpp `
         packaging\engine_entry.py
     if ($LASTEXITCODE -ne 0) {
         throw "PyInstaller failed with exit code $LASTEXITCODE."
@@ -54,7 +57,15 @@ if (-not $vadAsset) {
     throw "The frozen engine is missing faster-whisper's Silero VAD model (silero_vad*.onnx). Transcription would fail at runtime."
 }
 
+# llama_cpp loads these DLLs from its lib folder; a bundle without them starts
+# fine and only fails when ranking runs.
+$llamaDll = Get-ChildItem -Path (Join-Path $engineDir "dist\clipforge-engine") -Recurse -File -Filter "llama*.dll" -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $llamaDll) {
+    throw "The frozen engine is missing llama.cpp's native libraries (llama*.dll). Ranking would fail at runtime."
+}
+
 Write-Host ""
 Write-Host "Engine sidecar built: $exe" -ForegroundColor Green
 Write-Host "Silero VAD asset bundled: $($vadAsset.FullName)" -ForegroundColor Green
+Write-Host "llama.cpp native library bundled: $($llamaDll.FullName)" -ForegroundColor Green
 Write-Host "Release packaging must copy the whole dist\clipforge-engine folder." -ForegroundColor DarkGray

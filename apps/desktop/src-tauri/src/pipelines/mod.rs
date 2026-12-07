@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter};
 use uuid::Uuid;
@@ -31,6 +31,23 @@ use crate::time::now_rfc3339;
 
 pub const UPDATED_EVENT: &str = "pipeline://updated";
 const WAIT_SLICE: Duration = Duration::from_millis(400);
+/// How often the watchdog reads the persisted job row (25 × 400 ms = 10 s).
+const WATCHDOG_TICKS: u32 = 25;
+/// A stage whose persisted progress does not change for this long is treated
+/// as hung. Ranking runs a small CPU model that reports progress per token, so
+/// a quarter of a hour of silence means a dead process, not a slow one.
+const RANKING_IDLE_LIMIT: Duration = Duration::from_secs(15 * 60);
+/// Longer analysis (transcription, scene detection) is legitimately slow on
+/// long media, so it only trips after an hour without any progress.
+const ANALYSIS_IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+fn idle_limit_for(job_type: &str) -> Duration {
+    if job_type == crate::jobs::RANK_HIGHLIGHTS {
+        RANKING_IDLE_LIMIT
+    } else {
+        ANALYSIS_IDLE_LIMIT
+    }
+}
 
 enum PipelineEvent {
     Job(JobRecord),
@@ -331,6 +348,14 @@ impl PipelineManager {
             .start_job(&run.project_id, &run.media_id, job_type)
             .map_err(|error| StageError::Failed(error.to_string()))?;
 
+        // The engine persists progress before it is forwarded, so the job row
+        // is a truthful liveness signal even though only terminal events reach
+        // this channel.
+        let idle_limit = idle_limit_for(job_type);
+        let mut last_marker = String::new();
+        let mut last_change = Instant::now();
+        let mut ticks: u32 = 0;
+
         loop {
             if cancel.load(Ordering::SeqCst) {
                 let _ = self.jobs.cancel_job(&job.id);
@@ -352,7 +377,41 @@ impl PipelineManager {
                     }
                 }
                 Ok(_) => {}
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => {
+                    ticks += 1;
+                    if ticks % WATCHDOG_TICKS != 0 {
+                        continue;
+                    }
+                    let marker = self
+                        .db
+                        .with_connection(|connection| {
+                            crate::database::jobs::get(connection, &job.id)
+                        })
+                        .ok()
+                        .flatten()
+                        .map(|record| {
+                            format!(
+                                "{}|{}|{}",
+                                record.status, record.progress, record.updated_at
+                            )
+                        });
+                    match marker {
+                        Some(marker) if marker != last_marker => {
+                            last_marker = marker;
+                            last_change = Instant::now();
+                        }
+                        Some(_) => {
+                            if last_change.elapsed() >= idle_limit {
+                                let _ = self.jobs.cancel_job(&job.id);
+                                return Err(StageError::Failed(format!(
+                                    "The {job_type} stage stopped responding (no progress for {} minutes) and was stopped.",
+                                    idle_limit.as_secs() / 60
+                                )));
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(StageError::Failed(
                         "The pipeline event channel closed.".to_string(),

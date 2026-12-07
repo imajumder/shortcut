@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use tauri::AppHandle;
+
+use crate::automation_center::AutomationCenter;
 use crate::database::Database;
 use crate::jobs::JobManager;
 use crate::models::ModelManager;
@@ -10,6 +13,7 @@ use crate::render::ExportManager;
 
 /// Shared, read-mostly application state managed by Tauri.
 pub struct AppState {
+    pub app_handle: AppHandle,
     pub paths: AppPaths,
     pub db: Database,
     pub backend: Arc<BackendManager>,
@@ -17,4 +21,5 @@ pub struct AppState {
     pub exports: Arc<ExportManager>,
     pub models: Arc<ModelManager>,
     pub pipelines: Arc<PipelineManager>,
+    pub automation: Arc<AutomationCenter>,
 }

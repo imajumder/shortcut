@@ -189,6 +189,18 @@ pub fn recover_interrupted(connection: &Connection, now: &str) -> AppResult<usiz
     Ok(changed)
 }
 
+/// True while any job of this project is queued or running, which blocks
+/// deleting the project out from under a worker.
+pub fn has_active_for_project(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM analysis_jobs
+         WHERE project_id = ?1 AND status IN ('queued', 'running')",
+        [project_id],
+        |row| row.get(0),
+    )?;
+    Ok(count > 0)
+}
+
 pub fn require(connection: &Connection, job_id: &str) -> AppResult<JobRecord> {
     get(connection, job_id)?
         .ok_or_else(|| AppError::not_found(format!("Job {job_id} was not found.")))

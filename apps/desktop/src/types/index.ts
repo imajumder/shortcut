@@ -1,4 +1,9 @@
-export type View = "dashboard" | "projects" | "project" | "settings" | "socials";
+export type View =
+  | "dashboard"
+  | "projects"
+  | "project"
+  | "settings"
+  | "automate";
 
 export type BackendState = "starting" | "online" | "offline" | "crashed";
 
@@ -402,6 +407,54 @@ export interface AutomationSettings {
   draftClips: number;
   aspectRatio: string;
   cropMode: string;
+}
+
+// --- Automate (background watch folder) -------------------------------------
+
+export interface AutomationSchedule {
+  id: string;
+  /** Local time as "HH:MM". */
+  time: string;
+  /** Videos one scheduled run may process. */
+  maxVideos: number;
+}
+
+export type AutomationMode = "immediate" | "scheduled";
+export type AutomationOutput = "local" | "youtube" | "instagram";
+export type YouTubePrivacy = "private" | "unlisted" | "public";
+
+export interface AutomationCenterSettings {
+  backgroundEnabled: boolean;
+  watchFolder: string | null;
+  mode: AutomationMode;
+  schedules: AutomationSchedule[];
+  outputKind: AutomationOutput;
+  localOutputFolder: string | null;
+  youtubePrivacy: YouTubePrivacy;
+}
+
+export type WatchedFileStatus =
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "skipped";
+
+export interface WatchedFileRecord {
+  id: string;
+  path: string;
+  status: WatchedFileStatus;
+  clipsSaved: number;
+  errorMessage: string | null;
+  discoveredAt: string;
+  processedAt: string | null;
+}
+
+export interface YouTubeStatus {
+  configured: boolean;
+  clientId: string;
+  hasSecret: boolean;
+  hasRefreshToken: boolean;
 }
 
 export interface ToastMessage {

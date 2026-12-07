@@ -111,6 +111,7 @@ interface AppStore {
   loadSystemCheck: (force?: boolean) => Promise<void>;
   refreshBackend: () => Promise<void>;
   createProject: (input: CreateProjectInput) => Promise<Project | null>;
+  removeProject: (projectId: string, deleteFiles: boolean) => Promise<boolean>;
   openProject: (projectId: string) => Promise<void>;
   closeProject: () => void;
   loadMedia: (projectId?: string) => Promise<void>;
@@ -347,6 +348,33 @@ export const useAppStore = create<AppStore>((set, get) => ({
         detail: apiError.message,
       });
       return null;
+    }
+  },
+
+  removeProject: async (projectId, deleteFiles) => {
+    try {
+      await api.deleteProject(projectId, deleteFiles);
+      set((state) => ({
+        projects: state.projects.filter((project) => project.id !== projectId),
+      }));
+      if (get().activeProjectId === projectId) {
+        get().closeProject();
+      }
+      get().pushToast({
+        kind: "success",
+        title: "Project deleted",
+        detail: deleteFiles
+          ? "Its folder was moved to the Recycle Bin."
+          : "The files on disk were kept.",
+      });
+      return true;
+    } catch (error) {
+      get().pushToast({
+        kind: "error",
+        title: "Could not delete the project",
+        detail: toApiError(error).message,
+      });
+      return false;
     }
   },
 

@@ -12,6 +12,7 @@ generated text is shown without passing that validation.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -19,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from clipforge.jobs import JobCancelled, JobContext, JobError
+
+logger = logging.getLogger(__name__)
 
 MAX_CANDIDATES = 12
 MAX_EXCERPT_CHARS = 400
@@ -180,10 +183,10 @@ def _load_model(path: str) -> Any:
             return cached
         try:
             from llama_cpp import Llama  # noqa: PLC0415 - heavy optional import
-        except ImportError as error:
-            raise JobError(
-                "Local ranking is unavailable: llama-cpp-python is not installed."
-            ) from error
+        except Exception as error:  # noqa: BLE001 - a broken native lib raises OSError too
+            # A frozen bundle with missing llama.cpp DLLs raises FileNotFoundError,
+            # not ImportError. Both mean the same thing to the user.
+            raise JobError(f"Local ranking is unavailable: {error}") from error
 
         try:
             model = Llama(
@@ -330,8 +333,11 @@ def _prepare() -> None:
 
     Import failures are not fatal here: an Ollama backend does not need
     llama.cpp, and the GGUF path reports a precise error when it tries to load.
+    Any exception is swallowed on purpose - a broken native library raises
+    OSError/FileNotFoundError, and an unhandled error here would fail the whole
+    ``job.start`` request instead of just the ranking.
     """
     try:
         import llama_cpp  # noqa: F401, PLC0415
-    except ImportError:
-        pass
+    except Exception as error:  # noqa: BLE001 - see the docstring
+        logger.warning("llama.cpp is not usable in this engine: %s", error)

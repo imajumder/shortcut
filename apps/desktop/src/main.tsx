@@ -14,6 +14,17 @@ if (!container) {
 // before the UI is even visible.
 void useAppStore.getState().initialize();
 
+// The default WebView2 menu (Back, Refresh, Save as, Print, ...) is not part of
+// this app. Keep it only where the user can actually edit text, so paste and
+// spell-check still work in fields.
+document.addEventListener("contextmenu", (event) => {
+  const target = event.target;
+  const editable =
+    target instanceof Element &&
+    target.closest("input, textarea, [contenteditable='true']");
+  if (!editable) event.preventDefault();
+});
+
 createRoot(container).render(
   <StrictMode>
     <App />

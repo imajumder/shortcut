@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -163,6 +163,15 @@ function parseScores(json: string): ScoreBreakdown | null {
 function isActiveJob(job: JobRecord): boolean {
   return job.status === "queued" || job.status === "running";
 }
+
+type PanelId =
+  | "scan"
+  | "transcript"
+  | "scenes"
+  | "highlights"
+  | "clips"
+  | "exports"
+  | "processing";
 
 const PIPELINE_STAGES = [
   "transcribe",
@@ -515,30 +524,31 @@ function ScenePreviewModal({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const source = convertFileSrc(media.path);
+  const startSeconds = scene.startMs / 1000;
+  const endSeconds = scene.endMs / 1000;
 
-  useEffect(() => {
+  const beginAtScene = useCallback(() => {
     const player = videoRef.current;
     if (!player) return;
-    const start = scene.startMs / 1000;
-    const end = scene.endMs / 1000;
+    player.currentTime = startSeconds;
+    void player.play().catch(() => {
+      // Autoplay can be refused; the controls still allow manual play.
+    });
+  }, [startSeconds]);
 
-    const seekToStart = () => {
-      player.currentTime = start;
-      void player.play().catch(() => {
-        // Autoplay can be refused; the controls still allow manual play.
-      });
-    };
-    const stopAtEnd = () => {
-      if (player.currentTime >= end) player.pause();
-    };
+  // A cached asset can deliver its metadata before this component mounts, in
+  // which case onLoadedMetadata never fires. Seek immediately in that case.
+  useEffect(() => {
+    const player = videoRef.current;
+    if (player && player.readyState >= 1) beginAtScene();
+  }, [beginAtScene]);
 
-    player.addEventListener("loadedmetadata", seekToStart);
-    player.addEventListener("timeupdate", stopAtEnd);
-    return () => {
-      player.removeEventListener("loadedmetadata", seekToStart);
-      player.removeEventListener("timeupdate", stopAtEnd);
-    };
-  }, [scene.startMs, scene.endMs]);
+  const stopAtEnd = () => {
+    const player = videoRef.current;
+    if (!player) return;
+    const end = Math.min(endSeconds, player.duration || endSeconds);
+    if (player.currentTime >= end) player.pause();
+  };
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -583,8 +593,123 @@ function ScenePreviewModal({
             src={source}
             controls
             playsInline
-            preload="metadata"
+            preload="auto"
+            onLoadedMetadata={beginAtScene}
+            onTimeUpdate={stopAtEnd}
           />
+        </div>
+        <footer className="preview__foot">
+          <span title={media.fileName}>{media.fileName}</span>
+          <Button size="sm" variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Preview a clip's edited timeline by playing its source segments back to
+ * back. No render is produced: the video seeks to each segment's start and
+ * advances when the segment ends.
+ */
+function ClipPreviewModal({
+  clip,
+  media,
+  onClose,
+}: {
+  clip: ClipDetail;
+  media: MediaFile;
+  onClose: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [index, setIndex] = useState(0);
+  const segments = clip.segments;
+  const segment = segments[index] ?? null;
+  const source = convertFileSrc(media.path);
+
+  const beginSegment = useCallback(() => {
+    const player = videoRef.current;
+    if (!player || !segment) return;
+    player.currentTime = segment.startMs / 1000;
+    void player.play().catch(() => {
+      // Autoplay can be refused; the controls still allow manual play.
+    });
+  }, [segment]);
+
+  // Metadata may already be available when a segment starts.
+  useEffect(() => {
+    const player = videoRef.current;
+    if (player && player.readyState >= 1) beginSegment();
+  }, [beginSegment]);
+
+  const handleTime = () => {
+    const player = videoRef.current;
+    if (!player || !segment) return;
+    if (player.currentTime < segment.endMs / 1000) return;
+    if (index + 1 < segments.length) {
+      setIndex(index + 1);
+    } else {
+      player.pause();
+    }
+  };
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="preview-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="preview"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Clip preview ${clip.name}`}
+      >
+        <header className="preview__head">
+          <div>
+            <strong>{clip.name}</strong>
+            <span>
+              Segment {segments.length === 0 ? 0 : index + 1} of {segments.length}
+              {segment
+                ? ` · ${formatDuration(segment.startMs)} – ${formatDuration(segment.endMs)}`
+                : ""}
+            </span>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<X size={16} />}
+            aria-label="Close preview"
+            onClick={onClose}
+          />
+        </header>
+        <div className="preview__stage">
+          {segments.length === 0 ? (
+            <p className="preview__empty">This clip has no segments to preview.</p>
+          ) : (
+            <video
+              ref={videoRef}
+              key={index}
+              className="preview__video"
+              src={source}
+              controls
+              playsInline
+              preload="auto"
+              onLoadedMetadata={beginSegment}
+              onTimeUpdate={handleTime}
+            />
+          )}
         </div>
         <footer className="preview__foot">
           <span title={media.fileName}>{media.fileName}</span>
@@ -658,6 +783,8 @@ export function ProjectDetail() {
   const [pendingRemove, setPendingRemove] = useState<MediaFile | null>(null);
   const [editingClip, setEditingClip] = useState<ClipDetail | null>(null);
   const [previewScene, setPreviewScene] = useState<SceneItem | null>(null);
+  const [previewClip, setPreviewClip] = useState<ClipDetail | null>(null);
+  const [panel, setPanel] = useState<PanelId>("transcript");
   // Selections are UI-only and default to on: a missing entry means selected.
   const [sceneSelection, setSceneSelection] = useState<Record<string, boolean>>({});
   const [highlightSelection, setHighlightSelection] = useState<Record<string, boolean>>({});
@@ -771,6 +898,7 @@ export function ProjectDetail() {
     setSceneSelection({});
     setHighlightSelection({});
     setPreviewScene(null);
+    setPreviewClip(null);
   }
 
   const seekTo = (ms: number) => {
@@ -862,17 +990,31 @@ export function ProjectDetail() {
     }
   };
 
-  const openClip = async (clipId: string) => {
+  const fetchClip = async (clipId: string): Promise<ClipDetail | null> => {
     try {
       const detail = await api.getClip(clipId);
-      setEditingClip(detail);
+      if (!Array.isArray(detail.segments)) {
+        throw new Error("The clip came back without segments.");
+      }
+      return detail;
     } catch (error) {
       pushToast({
         kind: "error",
         title: "Could not open the clip",
         detail: toApiError(error).message,
       });
+      return null;
     }
+  };
+
+  const openClip = async (clipId: string) => {
+    const detail = await fetchClip(clipId);
+    if (detail) setEditingClip(detail);
+  };
+
+  const openClipPreview = async (clipId: string) => {
+    const detail = await fetchClip(clipId);
+    if (detail) setPreviewClip(detail);
   };
 
   const handleImport = async () => {
@@ -1163,7 +1305,7 @@ export function ProjectDetail() {
                 <MediaPreview key={selected.id} media={selected} />
               </div>
 
-              <div className="media-stage__info">
+              <div className="media-stage__info" data-active-panel={panel}>
                 <div className="media-stage__heading">
                   <div>
                     <h2 title={selected.fileName}>{selected.fileName}</h2>
@@ -1227,7 +1369,35 @@ export function ProjectDetail() {
                   </div>
                 </dl>
 
-                <div className="job-panel">
+                <div className="panel-tabs" role="tablist" aria-label="Project analysis">
+                  {(
+                    [
+                      ["transcript", "Transcript"],
+                      ["scenes", `Scenes${scenes.length ? ` · ${scenes.length}` : ""}`],
+                      [
+                        "highlights",
+                        `Highlights${highlights.length ? ` · ${highlights.length}` : ""}`,
+                      ],
+                      ["clips", `Clips${clips.length ? ` · ${clips.length}` : ""}`],
+                      ["exports", `Exports${exports.length ? ` · ${exports.length}` : ""}`],
+                      ["processing", "Processing"],
+                      ["scan", "Scan"],
+                    ] as Array<[PanelId, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={panel === id}
+                      className={`panel-tabs__item ${panel === id ? "is-active" : ""}`.trim()}
+                      onClick={() => setPanel(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="job-panel" data-panel="scan">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Content scan</span>
@@ -1284,7 +1454,7 @@ export function ProjectDetail() {
                   ) : null}
                 </div>
 
-                <div className="job-panel">
+                <div className="job-panel" data-panel="transcript">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Transcript</span>
@@ -1338,7 +1508,7 @@ export function ProjectDetail() {
                   />
                 </div>
 
-                <div className="job-panel">
+                <div className="job-panel" data-panel="scenes">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Scenes</span>
@@ -1475,7 +1645,7 @@ export function ProjectDetail() {
                   )}
                 </div>
 
-                <div className="job-panel">
+                <div className="job-panel" data-panel="highlights">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Highlights</span>
@@ -1576,7 +1746,7 @@ export function ProjectDetail() {
                   )}
                 </div>
 
-                <div className="job-panel">
+                <div className="job-panel" data-panel="clips">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Clips</span>
@@ -1613,6 +1783,14 @@ export function ProjectDetail() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            icon={<Play size={13} />}
+                            onClick={() => void openClipPreview(clip.id)}
+                          >
+                            Preview
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
                             icon={<Download size={13} />}
                             onClick={() => void startExport(clip.id)}
                           >
@@ -1630,7 +1808,7 @@ export function ProjectDetail() {
                   )}
                 </div>
 
-                <div className="job-panel">
+                <div className="job-panel" data-panel="exports">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Exports</span>
@@ -1733,7 +1911,7 @@ export function ProjectDetail() {
                   )}
                 </div>
 
-                <div className="job-panel">
+                <div className="job-panel" data-panel="processing">
                   <div className="job-panel__head">
                     <div>
                       <span className="field__label">Automatic processing</span>
@@ -1866,6 +2044,15 @@ export function ProjectDetail() {
           scene={previewScene}
           media={selected}
           onClose={() => setPreviewScene(null)}
+        />
+      ) : null}
+
+      {previewClip && selected ? (
+        <ClipPreviewModal
+          key={previewClip.id}
+          clip={previewClip}
+          media={selected}
+          onClose={() => setPreviewClip(null)}
         />
       ) : null}
 

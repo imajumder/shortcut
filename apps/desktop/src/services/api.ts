@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
+  AutomationCenterSettings,
   AutomationSettings,
   BackendPing,
   BackendStatus,
@@ -27,6 +28,8 @@ import type {
   TranscriptRecord,
   TranscriptionStatus,
   UpdateClipInput,
+  WatchedFileRecord,
+  YouTubeStatus,
 } from "../types";
 /**
  * The only place the renderer talks to Tauri. Screens and stores call these
@@ -49,6 +52,10 @@ export const api = {
 
   createProject: (input: CreateProjectInput) =>
     invoke<Project>("create_project", { input }),
+
+  /** Removes the project; with deleteFiles its folder goes to the Recycle Bin. */
+  deleteProject: (projectId: string, deleteFiles: boolean) =>
+    invoke<void>("delete_project", { projectId, deleteFiles }),
 
   revealProject: (projectId: string) =>
     invoke<void>("reveal_project", { projectId }),
@@ -174,6 +181,36 @@ export const api = {
 
   setAutomationSettings: (input: AutomationSettings) =>
     invoke<AutomationSettings>("set_automation_settings", { input }),
+
+  // --- Automate (background watch folder) -----------------------------------
+
+  getAutomationCenterSettings: () =>
+    invoke<AutomationCenterSettings>("get_automation_center_settings"),
+
+  setAutomationCenterSettings: (input: AutomationCenterSettings) =>
+    invoke<AutomationCenterSettings>("set_automation_center_settings", { input }),
+
+  listWatchedFiles: (limit?: number) =>
+    invoke<WatchedFileRecord[]>("list_watched_files", { limit }),
+
+  scanWatchFolderNow: () => invoke<number>("scan_watch_folder_now"),
+
+  getYouTubeStatus: () => invoke<YouTubeStatus>("get_youtube_status"),
+
+  saveYouTubeCredentials: (
+    clientId: string,
+    clientSecret: string,
+    refreshToken: string,
+  ) =>
+    invoke<YouTubeStatus>("save_youtube_credentials", {
+      clientId,
+      clientSecret,
+      refreshToken,
+    }),
+
+  clearYouTubeCredentials: () => invoke<YouTubeStatus>("clear_youtube_credentials"),
+
+  verifyYouTube: () => invoke<string>("verify_youtube"),
 };
 
 export class ApiError extends Error {

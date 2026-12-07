@@ -1,15 +1,39 @@
-import { ArrowRight, FolderOpen, Film } from "lucide-react";
+import { useState } from "react";
+import { ArrowRight, FolderOpen, Film, Trash2 } from "lucide-react";
 import type { Project } from "../../types";
 import { formatRelative, pluralize } from "../../utils/format";
 import { Button } from "../common/Button";
+import { Modal } from "../common/Modal";
 
 interface ProjectCardProps {
   project: Project;
   onOpen: (projectId: string) => void;
   onReveal: (projectId: string) => void;
+  onDelete: (projectId: string, deleteFiles: boolean) => Promise<boolean>;
 }
 
-export function ProjectCard({ project, onOpen, onReveal }: ProjectCardProps) {
+export function ProjectCard({
+  project,
+  onOpen,
+  onReveal,
+  onDelete,
+}: ProjectCardProps) {
+  const [confirming, setConfirming] = useState(false);
+  const [deleteFiles, setDeleteFiles] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const close = () => {
+    if (busy) return;
+    setConfirming(false);
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    const deleted = await onDelete(project.id, deleteFiles);
+    setBusy(false);
+    if (deleted) setConfirming(false);
+  };
+
   return (
     <article className="project-card">
       <div className="project-card__top">
@@ -53,6 +77,14 @@ export function ProjectCard({ project, onOpen, onReveal }: ProjectCardProps) {
           <Button
             variant="ghost"
             size="sm"
+            aria-label={`Delete ${project.name}`}
+            title="Delete project"
+            icon={<Trash2 size={15} />}
+            onClick={() => setConfirming(true)}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
             aria-label={`Open folder for ${project.name}`}
             title="Open project folder"
             icon={<FolderOpen size={15} />}
@@ -68,6 +100,45 @@ export function ProjectCard({ project, onOpen, onReveal }: ProjectCardProps) {
           </Button>
         </div>
       </footer>
+
+      <Modal
+        open={confirming}
+        title={`Delete "${project.name}"?`}
+        description="Its media references, analysis, clips and exports are removed from the library."
+        onClose={close}
+        footer={
+          <>
+            <Button onClick={close} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              icon={<Trash2 size={15} />}
+              loading={busy}
+              onClick={() => void remove()}
+            >
+              Delete project
+            </Button>
+          </>
+        }
+      >
+        <label className="toggle-row">
+          <input
+            type="checkbox"
+            className="toggle-row__input"
+            checked={deleteFiles}
+            onChange={(event) => setDeleteFiles(event.target.checked)}
+          />
+          <span className="toggle-row__text">
+            <strong>Also move the project folder to the Recycle Bin</strong>
+            <span>
+              The folder is recoverable from the Recycle Bin. Source media you
+              imported from elsewhere is never touched.
+            </span>
+          </span>
+        </label>
+        <code className="path-block">{project.directory}</code>
+      </Modal>
     </article>
   );
 }

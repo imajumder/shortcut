@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/layout/Sidebar";
 import { BootSplash } from "./components/common/BootSplash";
+import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastHost } from "./components/common/ToastHost";
 import { CreateProjectModal } from "./components/dashboard/CreateProjectModal";
 import { Dashboard } from "./app/Dashboard";
 import { Projects } from "./app/Projects";
 import { ProjectDetail } from "./app/ProjectDetail";
 import { Settings } from "./app/Settings";
-import { Socials } from "./app/Socials";
+import { Automate } from "./app/Automate";
 import { useAppStore } from "./stores/appStore";
 import type { BackendStatus } from "./types";
 
@@ -70,11 +71,13 @@ export default function App() {
         <div className="app-shell app-shell--ready">
           <Sidebar />
           <main className="app-main" ref={mainRef}>
-            {view === "dashboard" ? <Dashboard /> : null}
-            {view === "projects" ? <Projects /> : null}
-            {view === "project" ? <ProjectDetail /> : null}
-            {view === "settings" ? <Settings /> : null}
-            {view === "socials" ? <Socials /> : null}
+            <ErrorBoundary scope="this screen" key={view}>
+              {view === "dashboard" ? <Dashboard /> : null}
+              {view === "projects" ? <Projects /> : null}
+              {view === "project" ? <ProjectDetail /> : null}
+              {view === "settings" ? <Settings /> : null}
+              {view === "automate" ? <Automate /> : null}
+            </ErrorBoundary>
           </main>
           <CreateProjectModal />
           <ToastHost />

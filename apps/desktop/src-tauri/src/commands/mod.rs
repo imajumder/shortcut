@@ -1,4 +1,5 @@
 pub mod app_info;
+pub mod automation_center;
 pub mod clips;
 pub mod exports;
 pub mod highlights;

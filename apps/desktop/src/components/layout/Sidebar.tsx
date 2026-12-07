@@ -2,7 +2,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   Settings2,
-  Share2,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
@@ -12,8 +12,8 @@ import type { View } from "../../types";
 const NAV_ITEMS: Array<{ view: View; label: string; icon: LucideIcon }> = [
   { view: "dashboard", label: "Home", icon: LayoutDashboard },
   { view: "projects", label: "Projects", icon: FolderKanban },
+  { view: "automate", label: "Automate", icon: Workflow },
   { view: "settings", label: "Settings", icon: Settings2 },
-  { view: "socials", label: "Link Socials", icon: Share2 },
 ];
 
 export function Sidebar() {

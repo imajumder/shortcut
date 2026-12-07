@@ -99,6 +99,14 @@ pub fn directory(connection: &Connection, project_id: &str) -> AppResult<String>
     directory.ok_or_else(|| AppError::not_found(format!("Project {project_id} was not found.")))
 }
 
+/// Remove a project row. Every child table (media, jobs, clips, exports,
+/// pipeline runs) cascades from `projects`, so one statement is enough. The
+/// project folder on disk is handled by the caller.
+pub fn delete(connection: &Connection, project_id: &str) -> AppResult<bool> {
+    let deleted = connection.execute("DELETE FROM projects WHERE id = ?1", [project_id])?;
+    Ok(deleted > 0)
+}
+
 pub fn touch(connection: &Connection, project_id: &str, timestamp: &str) -> AppResult<()> {
     connection.execute(
         "UPDATE projects SET last_opened_at = ?1 WHERE id = ?2",

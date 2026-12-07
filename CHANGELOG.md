@@ -7,6 +7,16 @@ versions follow Semantic Versioning.
 
 ### Added
 
+- **Automate page** (replaces Link Socials): a background watch folder that
+  processes new videos through the pipeline, immediately or at any number of
+  scheduled times, delivers finished clips to a local folder or uploads them to
+  YouTube, and keeps everything grayed out until "Run in background" is on.
+  Background mode lives in the tray and closing the window hides it there.
+  YouTube uses the user's own OAuth client; Instagram is a documented
+  placeholder.
+- Project deletion from the project card, with the project folder optionally
+  moved to the Windows Recycle Bin.
+- Clip preview overlay that plays a clip's source segments in order.
 - Scene preview overlay in the project workspace: clicking a scene thumbnail
   plays that source range in a translucent modal, with no clip render needed.
 - Per-scene and per-highlight checkboxes with a select-all toggle (selected by
@@ -30,7 +40,19 @@ versions follow Semantic Versioning.
   (GPU memory comes from DXGI; nvidia-smi runs windowless when needed), removing
   the brief freeze and the flashing terminal.
 - Scrollbars are hidden and the main view no longer jumps upward when switching
-  screens while scrolled: each view starts at the top with no overscroll chaining.
+  screens while scrolled: each view starts at the top with no overscroll chaining
+  (the rubber-band bounce is disabled everywhere).
+- The frozen engine omitted llama.cpp's native libraries, so LLM ranking died on
+  import and could leave a pipeline stuck at "Ranking". The engine now bundles
+  them (the build fails if `llama*.dll` is missing), `_prepare` tolerates a
+  broken native lib, and the pipeline has a no-progress watchdog that stops a
+  hung stage instead of waiting forever.
+- Scene preview sought nowhere when metadata was already cached; it now seeks
+  from `onLoadedMetadata` and handles already-loaded media.
+- The default WebView2 context menu no longer appears on right click outside
+  text fields.
+- The project workspace stacks every analysis panel into one long page; the
+  player and metadata stay visible and the panels are now tabs.
 
 - Packaged transcription failed with `ONNXRuntimeError NO_SUCHFILE` for
   faster-whisper's Silero VAD asset. The engine build now collects

@@ -14,6 +14,7 @@ export function Dashboard() {
   const openCreateModal = useAppStore((state) => state.openCreateModal);
   const openProject = useAppStore((state) => state.openProject);
   const revealProject = useAppStore((state) => state.revealProject);
+  const removeProject = useAppStore((state) => state.removeProject);
   const setView = useAppStore((state) => state.setView);
 
   const recentProjects = projects.slice(0, 3);
@@ -83,6 +84,7 @@ export function Dashboard() {
                 project={project}
                 onOpen={(projectId) => void openProject(projectId)}
                 onReveal={(projectId) => void revealProject(projectId)}
+                onDelete={removeProject}
               />
             ))}
           </div>

@@ -1,4 +1,4 @@
-***Shortcut***
+# Shortcut
 
 **Local AI video intelligence and automatic clipping for Windows.**
 

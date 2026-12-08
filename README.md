@@ -5,11 +5,10 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-- **Fully local.** No account, no cloud API, no telemetry. AI models run on your
-  machine and are downloaded only when you ask.
-
 <img width="959" height="546" alt="image" src="https://github.com/user-attachments/assets/2572e052-704c-475e-a4c0-5f1ad599f5ff" />
 
+- **Fully local.** No account, no cloud API, no telemetry. AI models run on your
+  machine and are downloaded only when you ask.
 - **CPU-first.** Works on ordinary laptops and desktops without an NVIDIA GPU.
   CUDA is optional acceleration, never a requirement.
 - **Explainable highlights.** Weighted scoring over transcript, audio and visual

@@ -1,5 +1,3 @@
-# Shortcut
-
 **Local AI video intelligence and automatic clipping for Windows.**
 
 Shortcut turns long-form recordings into short-form clips without uploading
@@ -7,20 +5,22 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-**Status: early alpha.** All ten milestones are implemented and verified on
-Windows 11: the desktop shell and project system, local media handling, the
-job engine, transcription, scene detection, explainable highlight scoring,
-non-destructive editing, captions, MP4 rendering, LLM-assisted ranking, the
-one-click auto pipeline, packaging and release automation. The app never
-displays mock results; unfinished features are not exposed as buttons.
-## Why Shortcut
+<img width="955" height="541" alt="image" src="https://github.com/user-attachments/assets/72da8f03-95cb-4b24-94f3-7bf3a99e030e" />
+
+**Status: early alpha.** 
 
 - **Fully local.** No account, no cloud API, no telemetry. AI models run on your
   machine and are downloaded only when you ask.
+
+  <img width="959" height="546" alt="image" src="https://github.com/user-attachments/assets/2572e052-704c-475e-a4c0-5f1ad599f5ff" />
+
 - **CPU-first.** Works on ordinary laptops and desktops without an NVIDIA GPU.
   CUDA is optional acceleration, never a requirement.
 - **Explainable highlights.** Weighted scoring over transcript, audio and visual
   signals, with a written reason per candidate — no random scores.
+
+  <img width="472" height="437" alt="image" src="https://github.com/user-attachments/assets/af20e6f2-1514-4d66-8c15-c0d9b8316406" />
+
 - **Non-destructive editing.** Source files are never modified. Clips reference
   source timestamps; exports are new files.
 - **One installer.** The release bundles the app, AI engine, FFmpeg and SQLite.
@@ -49,6 +49,8 @@ five Whisper speech models and four ranking models, plus any model already serve
 by a local Ollama instance. Each row shows its size, memory needs and a hardware
 fit score for the current machine.
 
+<img width="784" height="520" alt="image" src="https://github.com/user-attachments/assets/9f8cacdc-d55d-4a75-913e-35b29a10f4b2" />
+
 ```powershell
 npm run setup         # deps, Python venv and the pinned LGPL FFmpeg build
 npm run dev           # launches Vite + Tauri
@@ -63,19 +65,6 @@ LGPL configuration. Use `npm run setup:ffmpeg` to fetch it separately, or
 are git-ignored and never committed. No system `PATH` changes and no environment
 variables are required; the dev scripts locate the toolchains. See
 [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
-
-## Repository layout
-
-```
-apps/desktop/           Tauri 2 + React 19 + TypeScript
-  src/                  dashboard, project workspace, design system, API client
-  src-tauri/            Rust core, SQLite, media engine, process supervisor
-services/ai-engine/     Python engine (JSONL protocol, AI pipeline)
-services/media-tools/   Downloaded FFmpeg/FFprobe (git-ignored)
-docs/                   architecture, privacy, security, dependencies
-scripts/                dev / setup / FFmpeg fetch / build automation
-PROJECT_STATUS.md       milestone tracking and known issues
-```
 
 ## Privacy and security
 

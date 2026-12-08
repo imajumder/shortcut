@@ -5,10 +5,6 @@ your media anywhere. Analyze a podcast, lecture, tutorial or gameplay recording,
 review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
-<img width="955" height="541" alt="image" src="https://github.com/user-attachments/assets/72da8f03-95cb-4b24-94f3-7bf3a99e030e" />
-
-**Status: early alpha.** 
-
 - **Fully local.** No account, no cloud API, no telemetry. AI models run on your
   machine and are downloaded only when you ask.
 

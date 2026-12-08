@@ -1,4 +1,4 @@
-<img width="500" height="140" alt="image" src="https://github.com/user-attachments/assets/d94a46bc-c921-4c43-9c12-ee153c3b1b58" />
+***Shortcut***
 
 **Local AI video intelligence and automatic clipping for Windows.**
 
@@ -8,6 +8,7 @@ review explainable highlight suggestions, edit on an integrated timeline, add
 subtitles, and export for vertical or landscape platforms.
 
 <img width="959" height="546" alt="image" src="https://github.com/user-attachments/assets/2572e052-704c-475e-a4c0-5f1ad599f5ff" />
+
 
 
 - **Fully local.** No account, no cloud API, no telemetry. AI models run on your

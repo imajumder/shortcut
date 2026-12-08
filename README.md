@@ -12,15 +12,12 @@ subtitles, and export for vertical or landscape platforms.
 - **Fully local.** No account, no cloud API, no telemetry. AI models run on your
   machine and are downloaded only when you ask.
 
-  <img width="959" height="546" alt="image" src="https://github.com/user-attachments/assets/2572e052-704c-475e-a4c0-5f1ad599f5ff" />
+<img width="959" height="546" alt="image" src="https://github.com/user-attachments/assets/2572e052-704c-475e-a4c0-5f1ad599f5ff" />
 
 - **CPU-first.** Works on ordinary laptops and desktops without an NVIDIA GPU.
   CUDA is optional acceleration, never a requirement.
 - **Explainable highlights.** Weighted scoring over transcript, audio and visual
   signals, with a written reason per candidate — no random scores.
-
-  <img width="472" height="437" alt="image" src="https://github.com/user-attachments/assets/af20e6f2-1514-4d66-8c15-c0d9b8316406" />
-
 - **Non-destructive editing.** Source files are never modified. Clips reference
   source timestamps; exports are new files.
 - **One installer.** The release bundles the app, AI engine, FFmpeg and SQLite.

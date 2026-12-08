@@ -1,4 +1,4 @@
-<img width="125" height="35" alt="image" src="https://github.com/user-attachments/assets/d94a46bc-c921-4c43-9c12-ee153c3b1b58" />
+<img width="500" height="140" alt="image" src="https://github.com/user-attachments/assets/d94a46bc-c921-4c43-9c12-ee153c3b1b58" />
 
 **Local AI video intelligence and automatic clipping for Windows.**
 

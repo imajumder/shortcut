@@ -22,6 +22,9 @@ pub struct MediaRecord {
     pub audio_codec: Option<String>,
     pub container: Option<String>,
     pub thumbnail_path: Option<String>,
+    /// Playable proxy, relative to the project directory, when the embedded
+    /// player cannot decode the source. Analysis and export keep using `path`.
+    pub preview_path: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -29,8 +32,8 @@ pub struct MediaRecord {
 const SELECT: &str = r#"
 SELECT
     id, project_id, path, file_name, size_bytes, duration_ms, width, height,
-    fps, video_codec, audio_codec, container, thumbnail_path, created_at,
-    updated_at
+    fps, video_codec, audio_codec, container, thumbnail_path, preview_path,
+    created_at, updated_at
 FROM media_files
 "#;
 
@@ -49,6 +52,7 @@ fn map_row(row: &Row<'_>) -> rusqlite::Result<MediaRecord> {
         audio_codec: row.get("audio_codec")?,
         container: row.get("container")?,
         thumbnail_path: row.get("thumbnail_path")?,
+        preview_path: row.get("preview_path")?,
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
     })
@@ -60,9 +64,9 @@ pub fn insert(connection: &Connection, media: &MediaRecord) -> AppResult<()> {
         INSERT INTO media_files (
             id, project_id, path, file_name, size_bytes, duration_ms, width,
             height, fps, video_codec, audio_codec, container, thumbnail_path,
-            created_at, updated_at
+            preview_path, created_at, updated_at
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
         "#,
         params![
             media.id,
@@ -78,9 +82,22 @@ pub fn insert(connection: &Connection, media: &MediaRecord) -> AppResult<()> {
             media.audio_codec,
             media.container,
             media.thumbnail_path,
+            media.preview_path,
             media.created_at,
             media.updated_at,
         ],
+    )?;
+    Ok(())
+}
+
+pub fn set_preview_path(
+    connection: &Connection,
+    media_id: &str,
+    preview_path: &str,
+) -> AppResult<()> {
+    connection.execute(
+        "UPDATE media_files SET preview_path = ?1 WHERE id = ?2",
+        params![preview_path, media_id],
     )?;
     Ok(())
 }
@@ -163,6 +180,7 @@ mod tests {
             audio_codec: Some("aac".to_string()),
             container: Some("mov,mp4,m4a".to_string()),
             thumbnail_path: Some(format!("media/thumbnails/{id}.jpg")),
+            preview_path: None,
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
         }

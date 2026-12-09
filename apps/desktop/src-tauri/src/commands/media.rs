@@ -51,6 +51,8 @@ pub struct MediaItem {
     pub audio_codec: Option<String>,
     pub container: Option<String>,
     pub thumbnail_path: Option<String>,
+    /// Converted, player-safe copy (absolute path) when one exists.
+    pub preview_path: Option<String>,
     pub preview_supported: bool,
     pub preview_note: Option<String>,
     pub file_exists: bool,
@@ -125,7 +127,18 @@ fn to_item(project_directory: &Path, record: &MediaRecord) -> MediaItem {
         .map(|relative| project_directory.join(relative))
         .filter(|path| path.is_file())
         .map(|path| path.to_string_lossy().into_owned());
-    let preview_note = preview_support(record);
+    let preview = record
+        .preview_path
+        .as_ref()
+        .map(|relative| project_directory.join(relative))
+        .filter(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned());
+    // An existing proxy makes the file playable, whatever its source codec.
+    let preview_note = if preview.is_some() {
+        None
+    } else {
+        preview_support(record)
+    };
 
     MediaItem {
         id: record.id.clone(),
@@ -141,6 +154,7 @@ fn to_item(project_directory: &Path, record: &MediaRecord) -> MediaItem {
         audio_codec: record.audio_codec.clone(),
         container: record.container.clone(),
         thumbnail_path: thumbnail,
+        preview_path: preview,
         preview_supported: preview_note.is_none(),
         preview_note,
         file_exists: Path::new(&record.path).is_file(),
@@ -166,6 +180,11 @@ fn authorize_assets(app: &AppHandle, items: &[MediaItem]) {
         if let Some(thumbnail) = &item.thumbnail_path {
             if let Err(error) = scope.allow_file(thumbnail) {
                 log::warn!("Could not authorise thumbnail {thumbnail}: {error}");
+            }
+        }
+        if let Some(preview) = &item.preview_path {
+            if let Err(error) = scope.allow_file(preview) {
+                log::warn!("Could not authorise preview {preview}: {error}");
             }
         }
     }
@@ -231,6 +250,44 @@ pub async fn import_media(
     Ok(item)
 }
 
+/// Build a playable proxy for a file the embedded player cannot decode (HEVC,
+/// MKV, WMV...). Remuxes when the codecs are already player-safe, otherwise
+/// re-encodes to H.264/AAC at 720p. The original is never modified.
+#[tauri::command]
+pub async fn create_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media_id: String,
+) -> AppResult<MediaItem> {
+    let database = state.db.clone();
+    let record = database
+        .with_connection(|connection| crate::database::media::require(connection, &media_id))?;
+    let project_directory = PathBuf::from(database.with_connection(|connection| {
+        crate::database::projects::directory(connection, &record.project_id)
+    })?);
+
+    let worker_app = app.clone();
+    let worker_record = record.clone();
+    let worker_directory = project_directory.clone();
+    let relative = tauri::async_runtime::spawn_blocking(move || -> AppResult<String> {
+        let tools = ToolPaths::resolve(&worker_app)?;
+        let h264_available = media::capabilities(&worker_app).h264_mf;
+        media::preview::create(&tools, &worker_record, &worker_directory, h264_available)
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("Preview task failed: {error}")))??;
+
+    database.with_connection(|connection| {
+        crate::database::media::set_preview_path(connection, &media_id, &relative)
+    })?;
+
+    let updated = database
+        .with_connection(|connection| crate::database::media::require(connection, &media_id))?;
+    let item = to_item(&project_directory, &updated);
+    authorize_assets(&app, std::slice::from_ref(&item));
+    Ok(item)
+}
+
 /// Remove a reference and its generated thumbnail. The source file is never
 /// deleted or modified.
 #[tauri::command]
@@ -270,6 +327,18 @@ pub fn remove_media(state: State<'_, AppState>, media_id: String) -> AppResult<(
                 "Refusing to delete a thumbnail outside the project folder: {}",
                 thumbnail.display()
             );
+        }
+    }
+
+    // The converted preview is a derived artifact too.
+    if let Some(relative) = &record.preview_path {
+        let preview = project_directory.join(relative);
+        if filesystem::is_path_within(&project_directory, &preview) {
+            match std::fs::remove_file(&preview) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => log::warn!("Could not delete the preview proxy: {error}"),
+            }
         }
     }
 
@@ -328,6 +397,7 @@ mod tests {
             audio_codec: audio_codec.map(str::to_string),
             container: Some(container.to_string()),
             thumbnail_path: None,
+            preview_path: None,
             created_at: "2026-01-01T00:00:00.000Z".to_string(),
             updated_at: "2026-01-01T00:00:00.000Z".to_string(),
         }

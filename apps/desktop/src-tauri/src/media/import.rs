@@ -16,7 +16,8 @@ use super::tools::ToolPaths;
 /// the embedded Chromium player can decode it.
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts",
-    "3gp", "ogv", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma",
+    "3gp", "3g2", "ogv", "f4v", "mxf", "vob", "asf", "rm", "rmvb", "mp3", "m4a", "m4b", "aac",
+    "wav", "flac", "ogg", "oga", "opus", "wma", "mka", "aiff", "ac3", "eac3", "dts", "ape", "wv",
 ];
 
 /// Resolve and validate a user-selected file. The path comes from a native
@@ -127,6 +128,7 @@ pub fn import(
         audio_codec: probed.audio_codec,
         container: Some(extension),
         thumbnail_path: relative_thumbnail.map(|path| path.to_string_lossy().replace('\\', "/")),
+        preview_path: None,
         created_at: now.to_string(),
         updated_at: now.to_string(),
     };

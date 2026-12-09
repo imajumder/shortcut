@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod import;
+pub mod preview;
 pub mod probe;
 pub mod thumbnail;
 pub mod tools;

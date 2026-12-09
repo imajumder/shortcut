@@ -337,6 +337,7 @@ pub fn run() {
             commands::media::list_media,
             commands::media::import_media,
             commands::media::remove_media,
+            commands::media::create_preview,
             commands::media::get_waveform,
             commands::jobs::list_jobs,
             commands::jobs::start_job,

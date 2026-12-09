@@ -77,6 +77,10 @@ export const api = {
   getWaveform: (mediaId: string, buckets?: number) =>
     invoke<number[]>("get_waveform", { mediaId, buckets }),
 
+  /** Build a playable proxy for a codec/container the player cannot decode. */
+  createPreview: (mediaId: string) =>
+    invoke<MediaFile>("create_preview", { mediaId }),
+
   removeMedia: (mediaId: string) =>
     invoke<void>("remove_media", { mediaId }),
 

@@ -48,30 +48,12 @@ import { EmptyState } from "../components/common/EmptyState";
 import { Modal } from "../components/common/Modal";
 import { ClipEditorModal } from "../components/clips/ClipEditorModal";
 
+// Kept in sync with ALLOWED_EXTENSIONS in media/import.rs. FFprobe is still the
+// gate: an extension alone never makes a file importable.
 const MEDIA_EXTENSIONS = [
-  "mp4",
-  "m4v",
-  "mov",
-  "mkv",
-  "webm",
-  "avi",
-  "wmv",
-  "flv",
-  "mpg",
-  "mpeg",
-  "ts",
-  "m2ts",
-  "mts",
-  "3gp",
-  "ogv",
-  "mp3",
-  "m4a",
-  "aac",
-  "wav",
-  "flac",
-  "ogg",
-  "opus",
-  "wma",
+  "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts",
+  "3gp", "3g2", "ogv", "f4v", "mxf", "vob", "asf", "rm", "rmvb", "mp3", "m4a", "m4b", "aac",
+  "wav", "flac", "ogg", "oga", "opus", "wma", "mka", "aiff", "ac3", "eac3", "dts", "ape", "wv",
 ];
 
 function resolutionLabel(media: MediaFile): string {
@@ -450,9 +432,18 @@ function TranscriptView({
   );
 }
 
-function MediaPreview({ media }: { media: MediaFile }) {
+function MediaPreview({
+  media,
+  onCreatePreview,
+  previewBusy,
+}: {
+  media: MediaFile;
+  onCreatePreview: () => void;
+  previewBusy: boolean;
+}) {
   const [playbackError, setPlaybackError] = useState<string | null>(null);
-  const source = convertFileSrc(media.path);
+  // A converted proxy is only for playback; the original is analysed/exported.
+  const source = convertFileSrc(media.previewPath ?? media.path);
   const poster = media.thumbnailPath
     ? convertFileSrc(media.thumbnailPath)
     : undefined;
@@ -477,8 +468,21 @@ function MediaPreview({ media }: { media: MediaFile }) {
       <div className="stage-notice">
         <AlertTriangle size={20} />
         <div>
-          <strong>Preview is not available for this file</strong>
+          <strong>Preview is not available for this file yet</strong>
           <p>{media.previewNote}</p>
+          <p>
+            Shortcut can build a playable copy for the player. The original is
+            still what gets analysed and exported.
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<Download size={13} />}
+            loading={previewBusy}
+            onClick={onCreatePreview}
+          >
+            Create preview
+          </Button>
         </div>
       </div>
     );
@@ -549,7 +553,7 @@ function ScenePreviewModal({
   onClose: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const source = convertFileSrc(media.path);
+  const source = convertFileSrc(media.previewPath ?? media.path);
   const startSeconds = scene.startMs / 1000;
   const endSeconds = scene.endMs / 1000;
 
@@ -653,7 +657,7 @@ function ClipPreviewModal({
   const [index, setIndex] = useState(0);
   const segments = clip.segments;
   const segment = segments[index] ?? null;
-  const source = convertFileSrc(media.path);
+  const source = convertFileSrc(media.previewPath ?? media.path);
 
   const beginSegment = useCallback(() => {
     const player = videoRef.current;
@@ -819,6 +823,7 @@ export function ProjectDetail() {
   const [sceneSelection, setSceneSelection] = useState<Record<string, boolean>>({});
   const [highlightSelection, setHighlightSelection] = useState<Record<string, boolean>>({});
   const [bulkBusy, setBulkBusy] = useState<"scenes" | "highlights" | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const viewerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1084,6 +1089,28 @@ export function ProjectDetail() {
   const openClip = async (clipId: string) => {
     const detail = await fetchClip(clipId);
     if (detail) setEditingClip(detail);
+  };
+
+  const createPreview = async () => {
+    if (!selected) return;
+    setPreviewBusy(true);
+    try {
+      await api.createPreview(selected.id);
+      await loadMedia();
+      pushToast({
+        kind: "success",
+        title: "Preview ready",
+        detail: "The converted copy can be played now.",
+      });
+    } catch (error) {
+      pushToast({
+        kind: "error",
+        title: "Could not create the preview",
+        detail: toApiError(error).message,
+      });
+    } finally {
+      setPreviewBusy(false);
+    }
   };
 
   const openClipPreview = async (clipId: string) => {
@@ -1376,7 +1403,12 @@ export function ProjectDetail() {
           {selected ? (
             <>
               <div className="media-stage__viewer" ref={viewerRef}>
-                <MediaPreview key={selected.id} media={selected} />
+                <MediaPreview
+                  key={selected.id}
+                  media={selected}
+                  onCreatePreview={() => void createPreview()}
+                  previewBusy={previewBusy}
+                />
               </div>
 
               <div className="media-stage__info" data-active-panel={panel}>
@@ -1386,6 +1418,7 @@ export function ProjectDetail() {
                     <p>
                       {formatDuration(selected.durationMs)} ·{" "}
                       {resolutionLabel(selected)}
+                      {selected.previewPath ? " · converted preview" : ""}
                     </p>
                   </div>
                   <Button

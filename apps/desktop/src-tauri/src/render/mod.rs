@@ -727,11 +727,13 @@ pub fn build_args(
                 // standard vertical-video look, with nothing cropped away.
                 // The background is blurred at 1/8 scale and scaled back up:
                 // visually identical and far cheaper than a large-radius blur
-                // at full resolution.
+                // at full resolution. gblur, not boxblur: the pinned LGPL build
+                // does not compile boxblur in, and `gblur=sigma=12` on the
+                // 1/8-scale copy is an equivalent, verified-working blur.
                 "blur" => format!(
                     "[{video_label}]split=2[bgsrc][fgsrc];\
                      [bgsrc]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,\
-                     crop={target_w}:{target_h},scale=iw/8:ih/8,boxblur=6:2,\
+                     crop={target_w}:{target_h},scale=iw/8:ih/8,gblur=sigma=12,\
                      scale={target_w}:{target_h}[bgv];\
                      [fgsrc]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease[fgv];\
                      [bgv][fgv]overlay=(W-w)/2:(H-h)/2,setsar=1{caption_filter}[vout]"
@@ -852,6 +854,7 @@ mod tests {
             audio_codec: audio.then(|| "aac".to_string()),
             container: Some("mp4".to_string()),
             thumbnail_path: None,
+            preview_path: None,
             created_at: "t".to_string(),
             updated_at: "t".to_string(),
         }
@@ -1014,7 +1017,7 @@ mod tests {
             None,
         ));
         assert!(blur.contains("split=2[bgsrc][fgsrc]"));
-        assert!(blur.contains("boxblur=6:2"));
+        assert!(blur.contains("gblur=sigma=12"));
         assert!(blur.contains("overlay=(W-w)/2:(H-h)/2"));
         assert!(!blur.contains("crop=608"), "blur must not crop the subject");
     }

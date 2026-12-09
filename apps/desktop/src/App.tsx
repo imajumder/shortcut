@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Sidebar } from "./components/layout/Sidebar";
+import { TitleBar } from "./components/layout/TitleBar";
 import { BootSplash } from "./components/common/BootSplash";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { ToastHost } from "./components/common/ToastHost";
@@ -72,6 +73,7 @@ export default function App() {
       {!splashGone ? <BootSplash leaving={booted} /> : null}
       {booted ? (
         <div className="app-shell app-shell--ready">
+          <TitleBar />
           <Sidebar />
           <main className="app-main" ref={mainRef}>
             <ErrorBoundary scope="this screen" key={view}>

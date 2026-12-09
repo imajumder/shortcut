@@ -36,9 +36,20 @@ versions follow Semantic Versioning.
 - The model catalog is loaded during the boot sequence so Settings → Models
   renders instantly.
 - The sidebar logo opens https://github.com/imajumder/shortcut.
+- Custom window chrome: the native title bar is gone and a slim in-app bar
+  provides dragging, minimize, maximize/restore and close without overlaying
+  any content.
+- Playable preview proxies for media the embedded player cannot decode (HEVC,
+  MKV, WMV...): a remux when the codecs are player-safe, otherwise a 720p
+  H.264/AAC transcode stored beside the project and used only for playback.
+- Wider import list (MXF, VOB, MKA, AIFF, AC-3, E-AC-3, DTS, 3G2, ASF, RM,
+  APE, WV and more), still validated by FFprobe.
 
 ### Fixed
 
+- Exporting with the new default `blur` crop failed: the pinned FFmpeg build has
+  no `boxblur` filter. The background now uses the available `gblur`, verified
+  by rendering a real file.
 - Opening a project could show a blank screen: the per-media selection reset
   compared `undefined` with `null` and re-rendered forever.
 - Startup no longer spawns a visible PowerShell console for the hardware probe

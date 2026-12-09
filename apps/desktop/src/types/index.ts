@@ -104,6 +104,8 @@ export interface MediaFile {
   audioCodec: string | null;
   container: string | null;
   thumbnailPath: string | null;
+  /** Converted, player-safe copy when the source codec cannot be played. */
+  previewPath: string | null;
   previewSupported: boolean;
   previewNote: string | null;
   fileExists: boolean;

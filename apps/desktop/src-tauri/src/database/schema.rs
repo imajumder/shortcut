@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -73,6 +73,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 7)?;
         transaction.commit()?;
         version = 7;
+    }
+
+    if version < 8 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V8)?;
+        transaction.pragma_update(None, "user_version", 8)?;
+        transaction.commit()?;
+        version = 8;
     }
 
     Ok(version)
@@ -341,6 +349,12 @@ CREATE TABLE highlight_feedback (
 );
 
 CREATE INDEX idx_feedback_project ON highlight_feedback(project_id, created_at);
+"#;
+
+/// v8 stores the playable preview proxy of media the embedded player cannot
+/// decode (HEVC, MKV, WMV...). The original file stays the analysis source.
+const SCHEMA_V8: &str = r#"
+ALTER TABLE media_files ADD COLUMN preview_path TEXT;
 "#;
 
 #[cfg(test)]

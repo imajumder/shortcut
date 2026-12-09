@@ -20,6 +20,12 @@ versions follow Semantic Versioning.
 - **Subject-aware scenes**: scene detection now samples several frames per
   scene, records the subject's horizontal position and confidence, labels the
   scene (subject / action / static) and uses the best frame as its thumbnail.
+  Each scene also gets a three-frame filmstrip image, shown in its preview.
+- **Continuous focus crop**: the reframe job stores the smoothed subject path
+  per sample, and a smart export follows it with a piecewise-linear FFmpeg crop
+  expression instead of one fixed center.
+- **Scene merge and split**: join two scenes into one or split a scene at the
+  player position (or its middle) directly from the scene card.
 - **Project deletion is resilient**: the library entry is removed first, the
   folder is retried and then permanently deleted if the Recycle Bin refuses,
   and the result is reported instead of failing the whole action.

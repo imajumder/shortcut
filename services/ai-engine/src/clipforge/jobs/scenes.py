@@ -180,6 +180,7 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
             "startMs": start,
             "endMs": end,
             "thumbnail": None,
+            "filmstrip": None,
             "subjectX": 0.5,
             "faceConfidence": 0.0,
             "label": "static",
@@ -239,6 +240,7 @@ def _sample_frames(
 
             best: tuple[float, Any, float, float, str] | None = None
             fallback_frame: Any = None
+            strip: list[Any] = []
 
             for fraction in SAMPLE_FRACTIONS:
                 position = start + int(span * fraction)
@@ -250,6 +252,11 @@ def _sample_frames(
                     continue
                 if fallback_frame is None:
                     fallback_frame = frame
+
+                # One small frame per sample, for the filmstrip below.
+                strip.append(
+                    cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+                )
 
                 center, confidence, label = detect_subject(cv2, np, frame)
                 # A confident, centered subject is the best frame to show.
@@ -290,6 +297,18 @@ def _sample_frames(
                 raise JobError("A scene thumbnail could not be encoded.")
             temp.replace(target)
             scene["thumbnail"] = name
+
+            # A single strip image (three frames side by side) is cheaper than
+            # three more files and makes the scene recognisable at a glance.
+            if len(strip) >= 2:
+                strip_name = f"scene-{index:04d}-strip.jpg"
+                strip_temp = thumbnail_dir / f".{strip_name}.tmp.jpg"
+                if cv2.imwrite(
+                    str(strip_temp), np.hstack(strip), [int(cv2.IMWRITE_JPEG_QUALITY), 80]
+                ):
+                    strip_temp.replace(thumbnail_dir / strip_name)
+                    scene["filmstrip"] = strip_name
+
             sampled += 1
 
             ctx.progress(0.5 + 0.5 * ((index + 1) / limit), "sampling frames")

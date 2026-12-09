@@ -183,6 +183,8 @@ struct SceneItem {
     end_ms: i64,
     thumbnail: Option<String>,
     #[serde(default)]
+    filmstrip: Option<String>,
+    #[serde(default)]
     subject_x: Option<f64>,
     #[serde(default)]
     face_confidence: Option<f64>,
@@ -195,6 +197,17 @@ fn valid_scene_thumbnail(name: &str) -> bool {
     let Some(digits) = name
         .strip_prefix("scene-")
         .and_then(|rest| rest.strip_suffix(".jpg"))
+    else {
+        return false;
+    };
+    digits.len() == 4 && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Fixed `scene-NNNN-strip.jpg` names for the filmstrip image.
+fn valid_scene_filmstrip(name: &str) -> bool {
+    let Some(digits) = name
+        .strip_prefix("scene-")
+        .and_then(|rest| rest.strip_suffix("-strip.jpg"))
     else {
         return false;
     };
@@ -1343,10 +1356,29 @@ impl JobManager {
                             .take(24)
                             .collect::<String>()
                     });
+                    let filmstrip = match &scene.filmstrip {
+                        Some(name) => {
+                            if !valid_scene_filmstrip(name) {
+                                return Err(AppError::validation(
+                                    "The engine returned an invalid filmstrip name.",
+                                ));
+                            }
+                            let file = run_directory.join(name);
+                            if !file.is_file() {
+                                return Err(AppError::validation(format!(
+                                    "The filmstrip {name} is missing."
+                                )));
+                            }
+                            Some(format!("analysis/scenes/{media_id}/{job_id}/{name}"))
+                        }
+                        None => None,
+                    };
+
                     validated.push(crate::database::scenes::NewScene {
                         start_ms: scene.start_ms,
                         end_ms: scene.end_ms,
                         thumbnail,
+                        filmstrip,
                         subject_x,
                         face_confidence,
                         label: label.filter(|label| !label.is_empty()),
@@ -1633,5 +1665,11 @@ mod tests {
         assert!(!valid_scene_thumbnail(r"..\scene-0000.jpg"));
         assert!(!valid_scene_thumbnail("thumb.jpg"));
         assert!(!valid_scene_thumbnail("scene-abcd.jpg"));
+
+        assert!(valid_scene_filmstrip("scene-0000-strip.jpg"));
+        assert!(!valid_scene_filmstrip("scene-0000.jpg"));
+        assert!(!valid_scene_filmstrip("scene-1-strip.jpg"));
+        assert!(!valid_scene_filmstrip("../scene-0000-strip.jpg"));
+        assert!(!valid_scene_filmstrip("scene-abcd-strip.jpg"));
     }
 }

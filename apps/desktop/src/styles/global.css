@@ -3479,6 +3479,15 @@ button:disabled {
   font-size: 13px;
 }
 
+.preview__filmstrip {
+  display: block;
+  width: 100%;
+  max-height: 90px;
+  object-fit: contain;
+  border-top: 1px solid var(--border);
+  background: #0b0b0c;
+}
+
 /* A crashed panel: readable message instead of a blank window */
 .error-boundary {
   display: flex;

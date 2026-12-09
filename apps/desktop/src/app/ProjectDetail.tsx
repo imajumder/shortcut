@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Clock,
+  Combine,
   Download,
   FileText,
   Film,
@@ -629,6 +630,13 @@ function ScenePreviewModal({
             onTimeUpdate={stopAtEnd}
           />
         </div>
+        {scene.filmstripPath ? (
+          <img
+            className="preview__filmstrip"
+            src={convertFileSrc(scene.filmstripPath)}
+            alt="Three frames sampled from this scene"
+          />
+        ) : null}
         <footer className="preview__foot">
           <span title={media.fileName}>{media.fileName}</span>
           <Button size="sm" variant="secondary" onClick={onClose}>
@@ -994,6 +1002,40 @@ export function ProjectDetail() {
     setHighlightSelection(
       Object.fromEntries(highlights.map((highlight) => [highlight.id, next])),
     );
+
+  const mergeScene = async (firstId: string, secondId: string) => {
+    if (!selected) return;
+    try {
+      await api.mergeScenes(firstId, secondId);
+      await loadScenes(selected.id);
+    } catch (error) {
+      pushToast({
+        kind: "error",
+        title: "Could not merge the scenes",
+        detail: toApiError(error).message,
+      });
+    }
+  };
+
+  const splitSceneAt = async (scene: SceneItem) => {
+    if (!selected) return;
+    const position = playerTimeMs();
+    // Split where the user is looking, or in the middle if the player is out.
+    const at =
+      position !== null && position > scene.startMs && position < scene.endMs
+        ? position
+        : Math.round((scene.startMs + scene.endMs) / 2);
+    try {
+      await api.splitScene(scene.id, at);
+      await loadScenes(selected.id);
+    } catch (error) {
+      pushToast({
+        kind: "error",
+        title: "Could not split the scene",
+        detail: toApiError(error).message,
+      });
+    }
+  };
 
   const createClipsFromSelection = async (kind: "scenes" | "highlights") => {
     if (!project || !selected) return;
@@ -1740,6 +1782,26 @@ export function ProjectDetail() {
                                 >
                                   {formatDuration(scene.startMs)}
                                 </button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label="Merge with the next scene"
+                                  title="Merge with the next scene"
+                                  icon={<Combine size={12} />}
+                                  disabled={index === scenes.length - 1}
+                                  onClick={() => {
+                                    const next = scenes[index + 1];
+                                    if (next) void mergeScene(scene.id, next.id);
+                                  }}
+                                />
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label="Split at the player (or the middle)"
+                                  title="Split at the player (or the middle)"
+                                  icon={<Scissors size={12} />}
+                                  onClick={() => void splitSceneAt(scene)}
+                                />
                               </span>
                             </div>
                           );

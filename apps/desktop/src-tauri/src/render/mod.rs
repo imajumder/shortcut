@@ -215,37 +215,73 @@ impl ExportManager {
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str());
 
-        // A stored reframe plan gives the crop a subject-aware center. Segment
-        // length weights the average, so a long shot counts more than a blink.
-        let smart_center = if clip.summary.crop_mode == "smart" {
+        // A stored reframe plan becomes a keyframe path on the clip timeline:
+        // segment offsets are known here, so the crop can follow the subject
+        // continuously instead of jumping between per-segment averages.
+        let smart_path: Vec<(f64, f64)> = if clip.summary.crop_mode == "smart" {
             self.db
                 .with_connection(|connection| {
                     crate::database::clips::crop_plan(connection, clip_id)
                 })
                 .ok()
-                .and_then(|plan| {
-                    let segments = plan.get("segments")?.as_array()?;
-                    let mut weighted = 0.0;
-                    let mut total = 0.0;
-                    for item in segments {
-                        let center = item.get("centerX")?.as_f64()?;
-                        let start = item.get("startMs")?.as_i64()?;
-                        let end = item.get("endMs")?.as_i64()?;
-                        let length = (end - start).max(1) as f64;
-                        weighted += center.clamp(0.0, 1.0) * length;
-                        total += length;
+                .map(|plan| {
+                    let planned = plan
+                        .get("segments")
+                        .and_then(|segments| segments.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let mut path: Vec<(f64, f64)> = Vec::new();
+                    let mut offset_ms = 0i64;
+                    for segment in &clip.segments {
+                        let length = (segment.end_ms - segment.start_ms).max(0);
+                        let matching = planned.iter().find(|item| {
+                            item.get("startMs").and_then(|value| value.as_i64())
+                                == Some(segment.start_ms)
+                                && item.get("endMs").and_then(|value| value.as_i64())
+                                    == Some(segment.end_ms)
+                        });
+                        if let Some(item) = matching {
+                            if let Some(samples) = item.get("path").and_then(|path| path.as_array())
+                            {
+                                for sample in samples {
+                                    let time = sample
+                                        .get("tMs")
+                                        .and_then(|value| value.as_i64())
+                                        .unwrap_or(segment.start_ms);
+                                    let center = sample
+                                        .get("centerX")
+                                        .and_then(|value| value.as_f64())
+                                        .unwrap_or(0.5)
+                                        .clamp(0.0, 1.0);
+                                    let timeline_ms =
+                                        offset_ms + (time - segment.start_ms).max(0);
+                                    path.push((timeline_ms as f64 / 1000.0, center));
+                                }
+                            }
+                        }
+                        offset_ms += length;
                     }
-                    if total > 0.0 {
-                        Some(weighted / total)
-                    } else {
-                        None
-                    }
+                    path.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    path.dedup_by(|a, b| (a.0 - b.0).abs() < 0.001);
+                    path
                 })
+                .unwrap_or_default()
         } else {
-            None
+            Vec::new()
         };
 
-        let args = build_args(&clip, &media, &source, &temp, caption_name, smart_center);
+        let args = build_args(
+            &clip,
+            &media,
+            &source,
+            &temp,
+            caption_name,
+            if smart_path.is_empty() {
+                None
+            } else {
+                Some(smart_path.as_slice())
+            },
+        );
 
         let mut command = Command::new(&tools.ffmpeg);
         command
@@ -607,14 +643,8 @@ pub fn crop_filter(
 
 /// Same crop, but `smart` can follow a detected subject center (0..1). A
 /// missing or invalid center falls back to the middle - never a guess.
-pub fn crop_filter_centered(
-    source_w: u32,
-    source_h: u32,
-    target_w: u32,
-    target_h: u32,
-    anchor: &str,
-    center: Option<f64>,
-) -> String {
+/// The largest window of the target aspect that fits in the source.
+fn crop_dimensions(source_w: u32, source_h: u32, target_w: u32, target_h: u32) -> (u32, u32) {
     let target_ratio = target_w as f64 / target_h as f64;
     let source_ratio = source_w as f64 / source_h as f64;
 
@@ -624,8 +654,72 @@ pub fn crop_filter_centered(
         (source_w as f64, source_w as f64 / target_ratio)
     };
     // H.264 needs even dimensions.
-    let crop_w = (crop_w_f.round() as u32).clamp(2, source_w) & !1;
-    let crop_h = (crop_h_f.round() as u32).clamp(2, source_h) & !1;
+    (
+        (crop_w_f.round() as u32).clamp(2, source_w) & !1,
+        (crop_h_f.round() as u32).clamp(2, source_h) & !1,
+    )
+}
+
+/// A crop whose horizontal position follows a subject path over time.
+///
+/// The path is (seconds, center 0..1). The expression is a piecewise linear
+/// curve: `x0 + Σ Δx · clip((t − tᵢ)/(tᵢ₊₁ − tᵢ), 0, 1)`, which FFmpeg
+/// evaluates per frame. It is single-quoted so the filter parser leaves the
+/// commas inside `clip()` alone.
+pub fn crop_filter_tracked(
+    source_w: u32,
+    source_h: u32,
+    target_w: u32,
+    target_h: u32,
+    path: &[(f64, f64)],
+) -> String {
+    let (crop_w, crop_h) = crop_dimensions(source_w, source_h, target_w, target_h);
+    let y = (source_h.saturating_sub(crop_h)) / 2;
+    let max_x = source_w.saturating_sub(crop_w) as f64;
+
+    let points: Vec<(f64, f64)> = path
+        .iter()
+        .filter(|(time, center)| time.is_finite() && *time >= 0.0 && center.is_finite())
+        .map(|(time, center)| {
+            (
+                *time,
+                (center.clamp(0.0, 1.0) * source_w as f64 - crop_w as f64 / 2.0)
+                    .clamp(0.0, max_x),
+            )
+        })
+        .collect();
+    if points.len() < 2 {
+        return format!(
+            "crop={crop_w}:{crop_h}:{}:{y}",
+            (source_w.saturating_sub(crop_w)) / 2
+        );
+    }
+
+    let mut expression = format!("{:.2}", points[0].1);
+    for pair in points.windows(2) {
+        let (t0, x0) = pair[0];
+        let (t1, x1) = pair[1];
+        let span = t1 - t0;
+        let delta = x1 - x0;
+        if span <= 0.001 || delta.abs() < 0.05 {
+            continue;
+        }
+        expression.push_str(&format!(
+            "+({delta:.2})*clip((t-{t0:.3})/{span:.3},0,1)"
+        ));
+    }
+    format!("crop={crop_w}:{crop_h}:'{expression}':{y}")
+}
+
+pub fn crop_filter_centered(
+    source_w: u32,
+    source_h: u32,
+    target_w: u32,
+    target_h: u32,
+    anchor: &str,
+    center: Option<f64>,
+) -> String {
+    let (crop_w, crop_h) = crop_dimensions(source_w, source_h, target_w, target_h);
 
     let x = match anchor {
         "left" => 0,
@@ -659,7 +753,8 @@ pub fn build_args(
     source: &Path,
     temp_output: &Path,
     captions: Option<&str>,
-    smart_center: Option<f64>,
+    // Subject path on the clip timeline as (seconds, center 0..1).
+    smart_path: Option<&[(f64, f64)]>,
 ) -> Vec<OsString> {
     let has_audio = media.audio_codec.is_some();
     let segments = &clip.segments;
@@ -739,14 +834,34 @@ pub fn build_args(
                      [bgv][fgv]overlay=(W-w)/2:(H-h)/2,setsar=1{caption_filter}[vout]"
                 ),
                 _ => {
-                    let crop = crop_filter_centered(
-                        width as u32,
-                        height as u32,
-                        target_w,
-                        target_h,
-                        &clip.summary.crop_mode,
-                        smart_center,
-                    );
+                    // Two or more tracked points follow the subject over time;
+                    // otherwise the static anchor (or the average) is used.
+                    let crop = match smart_path {
+                        Some(path) if path.len() >= 2 => crop_filter_tracked(
+                            width as u32,
+                            height as u32,
+                            target_w,
+                            target_h,
+                            path,
+                        ),
+                        _ => {
+                            let center = smart_path.and_then(|path| {
+                                if path.is_empty() {
+                                    return None;
+                                }
+                                Some(path.iter().map(|(_, center)| center).sum::<f64>()
+                                    / path.len() as f64)
+                            });
+                            crop_filter_centered(
+                                width as u32,
+                                height as u32,
+                                target_w,
+                                target_h,
+                                &clip.summary.crop_mode,
+                                center,
+                            )
+                        }
+                    };
                     format!(
                         "[{video_label}]{crop},scale={target_w}:{target_h},setsar=1{caption_filter}[vout]"
                     )
@@ -900,6 +1015,26 @@ mod tests {
         assert_eq!(
             crop_filter(1080, 1920, 1920, 1080, "bottom"),
             "crop=1080:608:0:1312"
+        );
+    }
+
+    #[test]
+    fn smart_path_crop_is_a_piecewise_linear_expression() {
+        let filter = crop_filter_tracked(
+            1920,
+            1080,
+            1080,
+            1920,
+            &[(0.0, 0.2), (2.0, 0.5), (4.0, 0.8)],
+        );
+        assert!(filter.starts_with("crop=608:1080:'"), "{filter}");
+        assert!(filter.contains("clip((t-0.000)/2.000,0,1)"), "{filter}");
+        assert!(filter.ends_with(":0"), "{filter}");
+
+        // One point cannot form a path: it degrades to the centered crop.
+        assert_eq!(
+            crop_filter_tracked(1920, 1080, 1080, 1920, &[(0.0, 0.9)]),
+            "crop=608:1080:656:0"
         );
     }
 

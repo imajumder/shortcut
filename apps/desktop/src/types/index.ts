@@ -200,6 +200,8 @@ export interface SceneItem {
   startMs: number;
   endMs: number;
   thumbnailPath: string | null;
+  /** Three-frame strip image for a quick summary of the scene. */
+  filmstripPath: string | null;
   /** Horizontal center of the detected subject, 0..1. */
   subjectX: number | null;
   faceConfidence: number | null;

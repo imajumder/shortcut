@@ -109,6 +109,12 @@ export const api = {
   listScenes: (mediaId: string) =>
     invoke<SceneItem[]>("list_scenes", { mediaId }),
 
+  mergeScenes: (firstId: string, secondId: string) =>
+    invoke<SceneItem>("merge_scenes", { firstId, secondId }),
+
+  splitScene: (sceneId: string, atMs: number) =>
+    invoke<SceneItem[]>("split_scene", { sceneId, atMs }),
+
   listHighlights: (mediaId: string) =>
     invoke<HighlightRecord[]>("list_highlights", { mediaId }),
 

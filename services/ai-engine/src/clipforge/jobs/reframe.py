@@ -16,6 +16,19 @@ SAMPLE_STEP_MS = 500
 MAX_SAMPLES_PER_SEGMENT = 240
 
 
+def _smooth(values: list[float], window: int = 3) -> list[float]:
+    """Moving average, so a shaky detector produces a steady camera."""
+    if len(values) < 3:
+        return [round(value, 4) for value in values]
+    half = window // 2
+    smoothed: list[float] = []
+    for index in range(len(values)):
+        low = max(0, index - half)
+        high = min(len(values), index + half + 1)
+        smoothed.append(round(sum(values[low:high]) / (high - low), 4))
+    return smoothed
+
+
 def _parse_segments(raw: Any) -> list[tuple[int, int]]:
     if not isinstance(raw, list) or not raw:
         raise JobError("The job did not receive any clip segments.")
@@ -65,7 +78,7 @@ def plan(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
         total = len(segments)
         for index, (start_ms, end_ms) in enumerate(segments):
             ctx.check_cancelled()
-            centers: list[float] = []
+            tracked: list[dict[str, Any]] = []
             cursor = start_ms
             samples = 0
             while cursor < end_ms and samples < MAX_SAMPLES_PER_SEGMENT:
@@ -76,18 +89,28 @@ def plan(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
                     break
                 center, confidence, _label = detect_subject(cv2, np, frame)
                 if confidence > 0:
-                    centers.append(center)
+                    tracked.append({"tMs": cursor, "centerX": center})
                 cursor += SAMPLE_STEP_MS
                 samples += 1
 
-            center = sum(centers) / len(centers) if centers else 0.5
+            # Smooth the path so the crop glides instead of snapping between
+            # detections; the average stays as the fallback for short segments.
+            smoothed = _smooth([entry["centerX"] for entry in tracked])
+            for entry, value in zip(tracked, smoothed):
+                entry["centerX"] = value
+            center = (
+                sum(entry["centerX"] for entry in tracked) / len(tracked)
+                if tracked
+                else 0.5
+            )
             results.append(
                 {
                     "startMs": start_ms,
                     "endMs": end_ms,
                     "centerX": round(center, 4),
                     "samples": samples,
-                    "faces": len(centers),
+                    "faces": len(tracked),
+                    "path": tracked,
                 }
             )
             ctx.progress((index + 1) / total, "tracking the subject")

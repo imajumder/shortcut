@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 9;
+pub const SCHEMA_VERSION: i64 = 10;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -89,6 +89,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 9)?;
         transaction.commit()?;
         version = 9;
+    }
+
+    if version < 10 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V10)?;
+        transaction.pragma_update(None, "user_version", 10)?;
+        transaction.commit()?;
+        version = 10;
     }
 
     Ok(version)
@@ -371,6 +379,12 @@ const SCHEMA_V9: &str = r#"
 ALTER TABLE scenes ADD COLUMN subject_x REAL;
 ALTER TABLE scenes ADD COLUMN face_confidence REAL;
 ALTER TABLE scenes ADD COLUMN label TEXT;
+"#;
+
+/// v10 keeps a small three-frame strip image per scene for a quick visual
+/// summary without decoding the video again.
+const SCHEMA_V10: &str = r#"
+ALTER TABLE scenes ADD COLUMN filmstrip_path TEXT;
 "#;
 
 #[cfg(test)]

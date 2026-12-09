@@ -347,6 +347,8 @@ pub fn run() {
             commands::transcripts::get_transcript,
             commands::transcripts::get_transcription_status,
             commands::scenes::list_scenes,
+            commands::scenes::merge_scenes,
+            commands::scenes::split_scene,
             commands::highlights::list_highlights,
             commands::highlights::set_highlight_feedback,
             commands::highlights::get_highlight_feedback,

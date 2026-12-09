@@ -18,6 +18,9 @@ export default function App() {
   const booted = useAppStore((state) => state.booted);
   const setBackendStatus = useAppStore((state) => state.setBackendStatus);
   const openCreateModal = useAppStore((state) => state.openCreateModal);
+  const backend = useAppStore((state) => state.backend);
+  const appInfo = useAppStore((state) => state.appInfo);
+  const projects = useAppStore((state) => state.projects);
   const mainRef = useRef<HTMLElement>(null);
 
   // Keep the splash mounted for one short crossfade once the boot sequence
@@ -79,6 +82,27 @@ export default function App() {
               {view === "automate" ? <Automate /> : null}
             </ErrorBoundary>
           </main>
+          <footer className="status-bar" aria-label="Application status">
+            <span
+              className={`status-bar__dot status-bar__dot--${backend?.state ?? "offline"}`}
+              aria-hidden="true"
+            />
+            <span>
+              {backend?.state === "online"
+                ? "Engine online"
+                : backend?.state ?? "Starting"}
+            </span>
+            <span className="status-bar__sep">·</span>
+            <span className="status-bar__path" title={appInfo?.dataDir}>
+              {appInfo?.dataDir ?? "Local data"}
+            </span>
+            <span className="status-bar__spacer" />
+            <span>
+              {projects.length} project{projects.length === 1 ? "" : "s"}
+            </span>
+            <span className="status-bar__sep">·</span>
+            <span>Shortcut v{appInfo?.version ?? "0.2.0"}</span>
+          </footer>
           <CreateProjectModal />
           <ToastHost />
         </div>

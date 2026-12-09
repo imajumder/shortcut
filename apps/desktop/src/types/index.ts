@@ -151,12 +151,20 @@ export interface TranscriptionStatus {
   reason: string | null;
 }
 
+export interface TranscriptWord {
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
 export interface TranscriptSegment {
   seq: number;
   startMs: number;
   endMs: number;
   text: string;
   confidence: number | null;
+  /** Word-level timings from the speech model (empty for older transcripts). */
+  words: TranscriptWord[];
 }
 
 export interface TranscriptRecord {
@@ -197,6 +205,13 @@ export interface HighlightRecord {
   refinedReason: string | null;
   refinedConfidence: number | null;
   createdAt: string;
+}
+
+export interface FeedbackSummary {
+  up: number;
+  down: number;
+  /** Adjusted signal weights for the next highlight run (sum to 1). */
+  weights: Record<string, number>;
 }
 
 export interface ClipSegment {

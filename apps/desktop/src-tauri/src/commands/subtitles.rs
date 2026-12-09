@@ -91,3 +91,16 @@ pub fn delete_clip_captions(state: State<'_, AppState>, clip_id: String) -> AppR
         crate::database::subtitles::delete_for_clip(connection, &clip_id)
     })
 }
+
+/// Choose how captions are burned in: plain SRT, or a word-level ASS style.
+#[tauri::command]
+pub fn set_clip_caption_style(
+    state: State<'_, AppState>,
+    clip_id: String,
+    preset: String,
+) -> AppResult<SubtitleRecord> {
+    let now = now_rfc3339();
+    state.db.with_connection(|connection| {
+        crate::database::subtitles::set_style(connection, &clip_id, &preset, &now)
+    })
+}

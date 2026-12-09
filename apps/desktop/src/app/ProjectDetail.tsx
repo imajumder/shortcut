@@ -17,6 +17,8 @@ import {
   Scissors,
   Sparkles,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Upload,
   X,
@@ -27,6 +29,7 @@ import type {
   ClipDetail,
   ExportRecord,
   HighlightRecord,
+  FeedbackSummary,
   JobRecord,
   MediaFile,
   PipelineRecord,
@@ -239,12 +242,16 @@ function HighlightCard({
   onToggle,
   onSeek,
   onCreateClip,
+  feedback,
+  onFeedback,
 }: {
   highlight: HighlightRecord;
   selected: boolean;
   onToggle: (selected: boolean) => void;
   onSeek: (ms: number) => void;
   onCreateClip: (highlight: HighlightRecord) => void;
+  feedback: "up" | "down" | null;
+  onFeedback: (verdict: "up" | "down") => void;
 }) {
   const breakdown = parseScores(highlight.scoresJson);
   const percent = Math.round(
@@ -347,6 +354,22 @@ function HighlightCard({
         <span className="highlight-card__excerpt" title={highlight.transcriptExcerpt}>
           “{highlight.transcriptExcerpt}”
         </span>
+        <Button
+          variant={feedback === "up" ? "primary" : "ghost"}
+          size="sm"
+          aria-label="More like this"
+          title="More like this - tunes the next run"
+          icon={<ThumbsUp size={13} />}
+          onClick={() => onFeedback("up")}
+        />
+        <Button
+          variant={feedback === "down" ? "danger" : "ghost"}
+          size="sm"
+          aria-label="Less like this"
+          title="Less like this - tunes the next run"
+          icon={<ThumbsDown size={13} />}
+          onClick={() => onFeedback("down")}
+        />
         <Button variant="ghost" size="sm" onClick={() => onSeek(highlight.startMs)}>
           Play
         </Button>
@@ -785,6 +808,10 @@ export function ProjectDetail() {
   const [previewScene, setPreviewScene] = useState<SceneItem | null>(null);
   const [previewClip, setPreviewClip] = useState<ClipDetail | null>(null);
   const [panel, setPanel] = useState<PanelId>("transcript");
+  const [feedback, setFeedback] = useState<Record<string, "up" | "down">>({});
+  const [feedbackSummary, setFeedbackSummary] = useState<FeedbackSummary | null>(
+    null,
+  );
   // Selections are UI-only and default to on: a missing entry means selected.
   const [sceneSelection, setSceneSelection] = useState<Record<string, boolean>>({});
   const [highlightSelection, setHighlightSelection] = useState<Record<string, boolean>>({});
@@ -885,6 +912,23 @@ export function ProjectDetail() {
     void loadScenes(selected.id);
     void loadHighlights(selected.id);
   }, [selected?.id, loadTranscript, loadScenes, loadHighlights]);
+
+  // Feedback tuning is per project; read it when a project opens.
+  useEffect(() => {
+    if (!activeProjectId) return;
+    let active = true;
+    api.getHighlightFeedback(activeProjectId).then(
+      (summary) => {
+        if (active) setFeedbackSummary(summary);
+      },
+      () => {
+        // Feedback is optional; the panel works without it.
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [activeProjectId]);
 
   // A different file has different scenes and highlights: clear UI-only state.
   // Adjusting state during render (rather than in an effect) is the documented
@@ -1004,6 +1048,33 @@ export function ProjectDetail() {
         detail: toApiError(error).message,
       });
       return null;
+    }
+  };
+
+  const sendFeedback = async (
+    highlight: HighlightRecord,
+    verdict: "up" | "down",
+  ) => {
+    setFeedback((current) => ({ ...current, [highlight.id]: verdict }));
+    try {
+      const summary = await api.setHighlightFeedback(highlight.id, verdict);
+      setFeedbackSummary(summary);
+      pushToast({
+        kind: "info",
+        title: verdict === "up" ? "Noted: more like this" : "Noted: less like this",
+        detail: "The next highlight run for this project uses the tuned weights.",
+      });
+    } catch (error) {
+      setFeedback((current) => {
+        const next = { ...current };
+        delete next[highlight.id];
+        return next;
+      });
+      pushToast({
+        kind: "error",
+        title: "Could not save the feedback",
+        detail: toApiError(error).message,
+      });
     }
   };
 
@@ -1714,9 +1785,27 @@ export function ProjectDetail() {
                             onCreateClip={(item) =>
                               void createClipFromHighlight(item)
                             }
+                            feedback={feedback[highlight.id] ?? null}
+                            onFeedback={(verdict) =>
+                              void sendFeedback(highlight, verdict)
+                            }
                           />
                         ))}
                       </div>
+                      {feedbackSummary &&
+                      feedbackSummary.up + feedbackSummary.down > 0 ? (
+                        <p className="job-panel__hint">
+                          Tuned by your feedback ({feedbackSummary.up} up ·{" "}
+                          {feedbackSummary.down} down):{" "}
+                          {Object.entries(feedbackSummary.weights)
+                            .map(
+                              ([name, weight]) =>
+                                `${name} ${Math.round(weight * 100)}%`,
+                            )
+                            .join(" · ")}{" "}
+                          - the next run uses these weights.
+                        </p>
+                      ) : null}
                       <div className="selection-bar">
                         <label className="tile-check">
                           <input

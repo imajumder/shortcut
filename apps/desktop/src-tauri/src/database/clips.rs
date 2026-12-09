@@ -5,8 +5,9 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 
 pub const ASPECT_RATIOS: &[&str] = &["9:16", "4:5", "1:1", "16:9"];
-/// `top`/`bottom` anchor a vertical crop, `left`/`right` a horizontal one.
-pub const CROP_MODES: &[&str] = &["center", "top", "bottom", "left", "right"];
+/// `top`/`bottom` anchor a vertical crop, `left`/`right` a horizontal one,
+/// `smart` follows the subject tracked by the reframe planner.
+pub const CROP_MODES: &[&str] = &["center", "top", "bottom", "left", "right", "smart"];
 pub const MAX_SEGMENTS: usize = 50;
 
 /// A clip is a non-destructive edit: it references ranges of a source file and
@@ -197,6 +198,38 @@ pub fn list(connection: &Connection, project_id: &str) -> AppResult<Vec<ClipSumm
         .query_map([project_id], map_summary)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Store the reframe plan (subject centers) for a clip. The plan lives beside
+/// the crop mode so rendering can use it without another job.
+pub fn set_crop_plan(
+    connection: &Connection,
+    clip_id: &str,
+    crop_json: &str,
+    now: &str,
+) -> AppResult<()> {
+    let changed = connection.execute(
+        "UPDATE clips SET crop_json = ?1, crop_mode = 'smart', updated_at = ?2 WHERE id = ?3",
+        params![crop_json, now, clip_id],
+    )?;
+    if changed == 0 {
+        return Err(AppError::not_found("That clip no longer exists."));
+    }
+    Ok(())
+}
+
+/// The stored reframe plan, if any.
+pub fn crop_plan(connection: &Connection, clip_id: &str) -> AppResult<serde_json::Value> {
+    let raw: Option<String> = connection
+        .query_row(
+            "SELECT crop_json FROM clips WHERE id = ?1",
+            [clip_id],
+            |row| row.get(0),
+        )
+        .ok();
+    Ok(raw
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({})))
 }
 
 pub fn get(connection: &Connection, clip_id: &str) -> AppResult<Option<ClipDetail>> {

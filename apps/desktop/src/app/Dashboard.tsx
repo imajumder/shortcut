@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { FolderClock, Plus, ArrowRight } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
 import { Button } from "../components/common/Button";
@@ -19,6 +20,27 @@ export function Dashboard() {
 
   const recentProjects = projects.slice(0, 3);
 
+  // Real counters from the project rows, not placeholders.
+  const totals = useMemo(
+    () => ({
+      projects: projects.length,
+      media: projects.reduce((total, project) => total + project.mediaCount, 0),
+      clips: projects.reduce((total, project) => total + project.clipCount, 0),
+      jobs: projects.reduce(
+        (total, project) => total + project.analysisJobCount,
+        0,
+      ),
+    }),
+    [projects],
+  );
+
+  const stats = [
+    { label: "Projects", value: totals.projects, hint: "in your library" },
+    { label: "Media", value: totals.media, hint: "files imported" },
+    { label: "Clips", value: totals.clips, hint: "drafted or edited" },
+    { label: "Analysis jobs", value: totals.jobs, hint: "runs recorded" },
+  ];
+
   return (
     <div className="screen">
       <header className="screen__header">
@@ -32,6 +54,19 @@ export function Dashboard() {
           New project
         </Button>
       </header>
+
+      <div className="stat-grid">
+        {stats.map((stat) => (
+          <div className="stat-card" key={stat.label}>
+            <span className="stat-card__label">
+              <span className="stat-card__dot" aria-hidden="true" />
+              {stat.label}
+            </span>
+            <strong className="stat-card__value">{stat.value}</strong>
+            <span className="stat-card__hint">{stat.hint}</span>
+          </div>
+        ))}
+      </div>
 
       <SystemCheck />
 

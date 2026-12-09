@@ -11,6 +11,7 @@ import type {
   CreateClipInput,
   CreateProjectInput,
   ExportRecord,
+  FeedbackSummary,
   HardwareProfile,
   HighlightRecord,
   JobRecord,
@@ -72,6 +73,10 @@ export const api = {
   importMedia: (projectId: string, path: string) =>
     invoke<MediaFile>("import_media", { projectId, path }),
 
+  /** Peak envelope for the editor waveform (needs a transcript's audio). */
+  getWaveform: (mediaId: string, buckets?: number) =>
+    invoke<number[]>("get_waveform", { mediaId, buckets }),
+
   removeMedia: (mediaId: string) =>
     invoke<void>("remove_media", { mediaId }),
 
@@ -96,6 +101,12 @@ export const api = {
   listHighlights: (mediaId: string) =>
     invoke<HighlightRecord[]>("list_highlights", { mediaId }),
 
+  setHighlightFeedback: (highlightId: string, verdict: "up" | "down") =>
+    invoke<FeedbackSummary>("set_highlight_feedback", { highlightId, verdict }),
+
+  getHighlightFeedback: (projectId: string) =>
+    invoke<FeedbackSummary>("get_highlight_feedback", { projectId }),
+
   getClipOptions: () => invoke<ClipOptions>("get_clip_options"),
 
   createClip: (input: CreateClipInput) =>
@@ -105,6 +116,10 @@ export const api = {
     invoke<ClipSummary[]>("list_clips", { projectId }),
 
   getClip: (clipId: string) => invoke<ClipDetail>("get_clip", { clipId }),
+
+  /** Track the subject and store a smart-crop plan for this clip. */
+  planClipReframe: (clipId: string) =>
+    invoke<ClipDetail>("plan_clip_reframe", { clipId }),
 
   updateClip: (clipId: string, input: UpdateClipInput) =>
     invoke<ClipDetail>("update_clip", { clipId, input }),
@@ -158,6 +173,9 @@ export const api = {
 
   saveClipCaptions: (clipId: string, content: string) =>
     invoke<SubtitleRecord>("save_clip_captions", { clipId, content }),
+
+  setClipCaptionStyle: (clipId: string, preset: string) =>
+    invoke<SubtitleRecord>("set_clip_caption_style", { clipId, preset }),
 
   deleteClipCaptions: (clipId: string) =>
     invoke<boolean>("delete_clip_captions", { clipId }),

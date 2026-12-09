@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -27,6 +27,7 @@ pub const TRANSCRIBE: &str = "transcribe";
 pub const DETECT_SCENES: &str = "detect_scenes";
 pub const DETECT_HIGHLIGHTS: &str = "detect_highlights";
 pub const RANK_HIGHLIGHTS: &str = "rank_highlights";
+pub const PLAN_REFRAME: &str = "plan_reframe";
 
 const SUPPORTED_TYPES: &[&str] = &[
     MEDIA_FINGERPRINT,
@@ -34,6 +35,7 @@ const SUPPORTED_TYPES: &[&str] = &[
     DETECT_SCENES,
     DETECT_HIGHLIGHTS,
     RANK_HIGHLIGHTS,
+    PLAN_REFRAME,
 ];
 /// Defensive bounds for engine-provided data.
 const MAX_SCENES: usize = 10_000;
@@ -87,10 +89,16 @@ enum JobPlan {
         transcript: Value,
         scenes: Value,
         duration_ms: Option<i64>,
+        /// Signal weights adjusted from the user's thumbs up/down.
+        weights: Value,
     },
     RankHighlights {
         candidates: Value,
         model: RankingBackend,
+    },
+    Reframe {
+        source: PathBuf,
+        segments: Value,
     },
 }
 
@@ -144,6 +152,16 @@ struct TranscriptionSegment {
     end_ms: i64,
     text: String,
     confidence: Option<f64>,
+    #[serde(default)]
+    words: Vec<TranscriptionWord>,
+}
+
+#[derive(Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptionWord {
+    start_ms: i64,
+    end_ms: i64,
+    text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -587,6 +605,18 @@ impl JobManager {
         media_id: &str,
         job_type: &str,
     ) -> AppResult<JobRecord> {
+        self.start_job_with(project_id, media_id, job_type, None)
+    }
+
+    /// Like `start_job`, plus engine-specific extras (for example the clip
+    /// segments a reframe plan needs).
+    pub fn start_job_with(
+        self: &Arc<Self>,
+        project_id: &str,
+        media_id: &str,
+        job_type: &str,
+        extra: Option<Value>,
+    ) -> AppResult<JobRecord> {
         if !SUPPORTED_TYPES.contains(&job_type) {
             return Err(AppError::validation(format!(
                 "Unsupported job type: {job_type}"
@@ -668,6 +698,14 @@ impl JobManager {
                     .map(|scene| json!({ "startMs": scene.start_ms, "endMs": scene.end_ms }))
                     .collect();
 
+                // Thumbs up/down on earlier highlights shifts the weights.
+                let weights = self
+                    .db
+                    .with_connection(|connection| {
+                        highlights::feedback_summary(connection, project_id)
+                    })?
+                    .weights;
+
                 JobPlan::Highlights {
                     source: PathBuf::from(&media.path),
                     audio: PathBuf::from(project_directory)
@@ -677,6 +715,7 @@ impl JobManager {
                     transcript: transcript_json,
                     scenes: Value::Array(scenes_json),
                     duration_ms: media.duration_ms,
+                    weights: serde_json::to_value(weights)?,
                 }
             }
             RANK_HIGHLIGHTS => {
@@ -714,6 +753,18 @@ impl JobManager {
                 JobPlan::RankHighlights {
                     candidates: Value::Array(candidates),
                     model,
+                }
+            }
+            PLAN_REFRAME => {
+                let extra = extra.as_ref().ok_or_else(|| {
+                    AppError::validation("The reframe job needs the clip's segments.")
+                })?;
+                JobPlan::Reframe {
+                    source: PathBuf::from(&media.path),
+                    segments: extra
+                        .get("segments")
+                        .cloned()
+                        .unwrap_or(Value::Array(Vec::new())),
                 }
             }
             _ => unreachable!("supported job types are matched above"),
@@ -833,6 +884,28 @@ impl JobManager {
             .with_connection(|connection| job_store::require(connection, job_id))
     }
 
+    /// Block the calling worker until the job is terminal. Used by commands
+    /// that must act on a job's result (the reframe plan).
+    pub fn wait_for_terminal(&self, job_id: &str, timeout: Duration) -> AppResult<JobRecord> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(record) = self
+                .db
+                .with_connection(|connection| job_store::get(connection, job_id))?
+            {
+                if is_terminal(&record.status) {
+                    return Ok(record);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(AppError::internal(
+                    "The engine did not finish this job in time.",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
     fn run_job(self: Arc<Self>, job_id: String, job_type: String, plan: JobPlan) {
         // A queued job may already be cancelled before this worker runs.
         let queued = self
@@ -879,6 +952,7 @@ impl JobManager {
                 transcript,
                 scenes,
                 duration_ms,
+                weights,
             } => {
                 if let Err(error) = self.prepare_audio(&job_id, &source, &audio, duration_ms) {
                     self.fail_job(&job_id, &error.to_string());
@@ -890,8 +964,13 @@ impl JobManager {
                     "scenes": scenes,
                     "durationMs": duration_ms,
                     "maxCandidates": 10,
+                    "weights": weights,
                 })
             }
+            JobPlan::Reframe { source, segments } => json!({
+                "path": source,
+                "segments": segments,
+            }),
             JobPlan::RankHighlights { candidates, model } => match model {
                 RankingBackend::Local(path) => json!({
                     "candidates": candidates,
@@ -1114,11 +1193,30 @@ impl JobManager {
                         let confidence = segment
                             .confidence
                             .filter(|value| (0.0..=1.0).contains(value));
+                        // Word timings are optional, but never stored malformed:
+                        // they must be ordered, inside the segment and bounded.
+                        let words: Vec<&TranscriptionWord> = segment
+                            .words
+                            .iter()
+                            .filter(|word| {
+                                word.start_ms >= segment.start_ms
+                                    && word.end_ms > word.start_ms
+                                    && word.end_ms <= segment.end_ms
+                                    && !word.text.trim().is_empty()
+                            })
+                            .take(10_000)
+                            .collect();
+                        let words_json = if words.is_empty() {
+                            None
+                        } else {
+                            Some(serde_json::to_string(&words)?)
+                        };
                         Ok((
                             segment.start_ms,
                             segment.end_ms,
                             segment.text.clone(),
                             confidence,
+                            words_json,
                         ))
                     })
                     .collect::<AppResult<Vec<_>>>()?;
@@ -1457,7 +1555,8 @@ mod tests {
                 TRANSCRIBE,
                 DETECT_SCENES,
                 DETECT_HIGHLIGHTS,
-                RANK_HIGHLIGHTS
+                RANK_HIGHLIGHTS,
+                PLAN_REFRAME
             ]
         );
     }

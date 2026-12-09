@@ -28,6 +28,7 @@ from clipforge.jobs import JobManager
 from clipforge.jobs import fingerprint as fingerprint_job
 from clipforge.jobs import highlights as highlights_job
 from clipforge.jobs import ranking as ranking_job
+from clipforge.jobs import reframe as reframe_job
 from clipforge.jobs import scenes as scenes_job
 from clipforge.jobs import transcription as transcription_job
 from clipforge.protocol import ErrorBody, Event, Request, Response
@@ -138,6 +139,7 @@ def serve(
         scenes_job.register(jobs)
         highlights_job.register(jobs)
         ranking_job.register(jobs)
+        reframe_job.register(jobs)
     if router is None:
         router = Router(jobs=jobs)
 

@@ -1,7 +1,16 @@
 use rusqlite::{params, Connection, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::AppResult;
+
+/// Word-level timing inside one transcript segment. Used by styled captions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptWord {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub text: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -11,6 +20,7 @@ pub struct TranscriptSegment {
     pub end_ms: i64,
     pub text: String,
     pub confidence: Option<f64>,
+    pub words: Vec<TranscriptWord>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -35,7 +45,8 @@ pub struct NewTranscript<'a> {
     pub language: Option<&'a str>,
     pub model_name: &'a str,
     pub text: &'a str,
-    pub segments: &'a [(i64, i64, String, Option<f64>)],
+    /// (start, end, text, confidence, word timings as JSON)
+    pub segments: &'a [(i64, i64, String, Option<f64>, Option<String>)],
     pub now: &'a str,
 }
 
@@ -66,10 +77,10 @@ pub fn replace_for_media(connection: &Connection, transcript: &NewTranscript<'_>
     {
         let mut statement = transaction.prepare(
             "INSERT INTO transcript_segments
-                (transcript_id, seq, start_ms, end_ms, text, confidence)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (transcript_id, seq, start_ms, end_ms, text, confidence, words_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
-        for (seq, (start_ms, end_ms, segment_text, confidence)) in
+        for (seq, (start_ms, end_ms, segment_text, confidence, words_json)) in
             transcript.segments.iter().enumerate()
         {
             statement.execute(params![
@@ -78,7 +89,8 @@ pub fn replace_for_media(connection: &Connection, transcript: &NewTranscript<'_>
                 start_ms,
                 end_ms,
                 segment_text,
-                confidence
+                confidence,
+                words_json
             ])?;
         }
     }
@@ -116,17 +128,22 @@ pub fn get_by_media(
     };
 
     let mut segment_statement = connection.prepare(
-        "SELECT seq, start_ms, end_ms, text, confidence
+        "SELECT seq, start_ms, end_ms, text, confidence, words_json
          FROM transcript_segments WHERE transcript_id = ?1 ORDER BY seq ASC",
     )?;
     record.segments = segment_statement
         .query_map([&record.id], |row| {
+            let words_json: Option<String> = row.get("words_json")?;
+            let words = words_json
+                .and_then(|raw| serde_json::from_str::<Vec<TranscriptWord>>(&raw).ok())
+                .unwrap_or_default();
             Ok(TranscriptSegment {
                 seq: row.get("seq")?,
                 start_ms: row.get("start_ms")?,
                 end_ms: row.get("end_ms")?,
                 text: row.get("text")?,
                 confidence: row.get("confidence")?,
+                words,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -159,10 +176,19 @@ mod tests {
         connection
     }
 
-    fn segments() -> Vec<(i64, i64, String, Option<f64>)> {
+    fn segments() -> Vec<(i64, i64, String, Option<f64>, Option<String>)> {
         vec![
-            (0, 1200, "Hello there.".to_string(), Some(0.9)),
-            (1200, 3000, " General Kenobi.".to_string(), None),
+            (
+                0,
+                1200,
+                "Hello there.".to_string(),
+                Some(0.9),
+                Some(
+                    "[{\"startMs\":0,\"endMs\":400,\"text\":\"Hello\"},{\"startMs\":400,\"endMs\":1200,\"text\":\"there.\"}]"
+                        .to_string(),
+                ),
+            ),
+            (1200, 3000, " General Kenobi.".to_string(), None, None),
         ]
     }
 
@@ -193,6 +219,9 @@ mod tests {
         assert_eq!(stored.segments[0].seq, 0);
         assert_eq!(stored.segments[1].start_ms, 1200);
         assert_eq!(stored.segments[0].confidence, Some(0.9));
+        assert_eq!(stored.segments[0].words.len(), 2);
+        assert_eq!(stored.segments[0].words[1].text, "there.");
+        assert!(stored.segments[1].words.is_empty());
     }
 
     #[test]
@@ -221,7 +250,7 @@ mod tests {
                 language: Some("en"),
                 model_name: "tiny",
                 text: "new",
-                segments: &[(0, 500, "new".to_string(), None)],
+                segments: &[(0, 500, "new".to_string(), None, None)],
                 now: "2026-01-03T00:00:00.000Z",
             },
         )

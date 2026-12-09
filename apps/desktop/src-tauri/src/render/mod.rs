@@ -157,16 +157,56 @@ impl ExportManager {
 
         let total_ms = clip.summary.total_duration_ms.max(1);
 
-        // Burn in captions if the clip has them. The SRT is written next to the
-        // output and FFmpeg runs with that directory as its working directory,
-        // so the filter never has to escape a Windows path.
+        // Burn in captions if the clip has them. The subtitle file is written
+        // next to the output and FFmpeg runs with that directory as its working
+        // directory, so the filter never has to escape a Windows path.
+        // A styled preset with real word timings becomes an ASS file; anything
+        // else keeps the editable SRT.
         let caption_file = match self.db.with_connection(|connection| {
             crate::database::subtitles::get_by_clip(connection, clip_id)
         })? {
             Some(record) => {
-                let path = exports_dir.join(format!(".{id}.srt"));
-                crate::filesystem::atomic_write(&path, record.content.as_bytes())?;
-                Some(path)
+                let preset = crate::captions::preset_from_style(&record.style_json);
+                let words: Vec<(i64, i64, String)> = if preset == "clean" {
+                    Vec::new()
+                } else {
+                    self.db.with_connection(|connection| {
+                        let transcript =
+                            crate::database::transcripts::get_by_media(connection, &media_id)?;
+                        Ok(transcript
+                            .map(|transcript| {
+                                transcript
+                                    .segments
+                                    .iter()
+                                    .flat_map(|segment| {
+                                        segment.words.iter().map(|word| {
+                                            (word.start_ms, word.end_ms, word.text.clone())
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_default())
+                    })?
+                };
+
+                if preset != "clean" && !words.is_empty() {
+                    let (target_w, target_h) = target_size(&clip.summary.aspect_ratio);
+                    let ranges: Vec<(i64, i64)> = clip
+                        .segments
+                        .iter()
+                        .map(|segment| (segment.start_ms, segment.end_ms))
+                        .collect();
+                    let ass = crate::captions::to_ass(
+                        &ranges, &words, preset, target_w, target_h,
+                    );
+                    let path = exports_dir.join(format!(".{id}.ass"));
+                    crate::filesystem::atomic_write(&path, ass.as_bytes())?;
+                    Some(path)
+                } else {
+                    let path = exports_dir.join(format!(".{id}.srt"));
+                    crate::filesystem::atomic_write(&path, record.content.as_bytes())?;
+                    Some(path)
+                }
             }
             None => None,
         };
@@ -175,7 +215,37 @@ impl ExportManager {
             .and_then(|path| path.file_name())
             .and_then(|name| name.to_str());
 
-        let args = build_args(&clip, &media, &source, &temp, caption_name);
+        // A stored reframe plan gives the crop a subject-aware center. Segment
+        // length weights the average, so a long shot counts more than a blink.
+        let smart_center = if clip.summary.crop_mode == "smart" {
+            self.db
+                .with_connection(|connection| {
+                    crate::database::clips::crop_plan(connection, clip_id)
+                })
+                .ok()
+                .and_then(|plan| {
+                    let segments = plan.get("segments")?.as_array()?;
+                    let mut weighted = 0.0;
+                    let mut total = 0.0;
+                    for item in segments {
+                        let center = item.get("centerX")?.as_f64()?;
+                        let start = item.get("startMs")?.as_i64()?;
+                        let end = item.get("endMs")?.as_i64()?;
+                        let length = (end - start).max(1) as f64;
+                        weighted += center.clamp(0.0, 1.0) * length;
+                        total += length;
+                    }
+                    if total > 0.0 {
+                        Some(weighted / total)
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
+        };
+
+        let args = build_args(&clip, &media, &source, &temp, caption_name, smart_center);
 
         let mut command = Command::new(&tools.ffmpeg);
         command
@@ -523,12 +593,27 @@ pub fn target_size(aspect: &str) -> (u32, u32) {
 /// Crop the source to the target aspect, anchored by the clip's crop mode.
 /// `top`/`bottom` matter when cropping vertically; `left`/`right` when cropping
 /// horizontally; `center` always keeps the middle.
+/// Convenience form for tests and callers with no subject center.
+#[cfg(test)]
 pub fn crop_filter(
     source_w: u32,
     source_h: u32,
     target_w: u32,
     target_h: u32,
     anchor: &str,
+) -> String {
+    crop_filter_centered(source_w, source_h, target_w, target_h, anchor, None)
+}
+
+/// Same crop, but `smart` can follow a detected subject center (0..1). A
+/// missing or invalid center falls back to the middle - never a guess.
+pub fn crop_filter_centered(
+    source_w: u32,
+    source_h: u32,
+    target_w: u32,
+    target_h: u32,
+    anchor: &str,
+    center: Option<f64>,
 ) -> String {
     let target_ratio = target_w as f64 / target_h as f64;
     let source_ratio = source_w as f64 / source_h as f64;
@@ -545,6 +630,15 @@ pub fn crop_filter(
     let x = match anchor {
         "left" => 0,
         "right" => source_w.saturating_sub(crop_w),
+        "smart" => match center {
+            Some(center) if center.is_finite() => {
+                let max_x = source_w.saturating_sub(crop_w) as f64;
+                ((center.clamp(0.0, 1.0) * source_w as f64) - crop_w as f64 / 2.0)
+                    .round()
+                    .clamp(0.0, max_x) as u32
+            }
+            _ => (source_w.saturating_sub(crop_w)) / 2,
+        },
         _ => (source_w.saturating_sub(crop_w)) / 2,
     };
     let y = match anchor {
@@ -565,6 +659,7 @@ pub fn build_args(
     source: &Path,
     temp_output: &Path,
     captions: Option<&str>,
+    smart_center: Option<f64>,
 ) -> Vec<OsString> {
     let has_audio = media.audio_codec.is_some();
     let segments = &clip.segments;
@@ -609,20 +704,26 @@ pub fn build_args(
     let (target_w, target_h) = target_size(&clip.summary.aspect_ratio);
     let caption_filter = captions
         .map(|name| {
-            format!(
-                ",subtitles={name}:force_style='{}'",
-                crate::captions::force_style()
-            )
+            // ASS files carry their own style; forcing one would override it.
+            if name.to_ascii_lowercase().ends_with(".ass") {
+                format!(",subtitles={name}")
+            } else {
+                format!(
+                    ",subtitles={name}:force_style='{}'",
+                    crate::captions::force_style()
+                )
+            }
         })
         .unwrap_or_default();
     let visual = match (media.width, media.height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => {
-            let crop = crop_filter(
+            let crop = crop_filter_centered(
                 width as u32,
                 height as u32,
                 target_w,
                 target_h,
                 &clip.summary.crop_mode,
+                smart_center,
             );
             format!(
                 "[{video_label}]{crop},scale={target_w}:{target_h},setsar=1{caption_filter}[vout]"
@@ -778,6 +879,29 @@ mod tests {
     }
 
     #[test]
+    fn smart_crop_follows_the_subject_and_stays_in_bounds() {
+        // 1920x1080 into 9:16 crops a 608x1080 window (max x = 1312).
+        assert_eq!(
+            crop_filter_centered(1920, 1080, 1080, 1920, "smart", Some(0.9)),
+            "crop=608:1080:1312:0",
+            "a subject on the right edge is clamped, never out of frame"
+        );
+        assert_eq!(
+            crop_filter_centered(1920, 1080, 1080, 1920, "smart", Some(0.1)),
+            "crop=608:1080:0:0"
+        );
+        // No plan or a nonsense center falls back to the middle.
+        assert_eq!(
+            crop_filter_centered(1920, 1080, 1080, 1920, "smart", None),
+            "crop=608:1080:656:0"
+        );
+        assert_eq!(
+            crop_filter_centered(1920, 1080, 1080, 1920, "smart", Some(f64::NAN)),
+            "crop=608:1080:656:0"
+        );
+    }
+
+    #[test]
     fn builds_a_multi_segment_filter_graph() {
         let detail = clip("9:16", "center", &[(0, 5_000), (8_000, 12_000)]);
         let args = build_args(
@@ -785,6 +909,7 @@ mod tests {
             &media(true),
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/out.part.mp4"),
+            None,
             None,
         );
         let text = args_text(&args);
@@ -809,6 +934,7 @@ mod tests {
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/out.part.mp4"),
             None,
+            None,
         );
         let text = args_text(&args);
 
@@ -830,6 +956,7 @@ mod tests {
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/o.mp4"),
             None,
+            None,
         );
         let text = args_text(&args);
 
@@ -847,6 +974,7 @@ mod tests {
             Path::new("C:/Media/a.mp4"),
             Path::new("C:/out.part.mp4"),
             Some(".export.srt"),
+            None,
         );
         let text = args_text(&args);
 
@@ -905,7 +1033,7 @@ mod tests {
         record.width = Some(320);
         record.height = Some(240);
         let output = temp.path().join("captioned.mp4");
-        let args = build_args(&detail, &record, &source, &output, Some("captions.srt"));
+        let args = build_args(&detail, &record, &source, &output, Some("captions.srt"), None);
 
         // FFmpeg resolves the SRT through its working directory, exactly as the
         // export manager does in production.
@@ -977,7 +1105,7 @@ mod tests {
         record.height = Some(240);
         let output = temp.path().join("render.mp4");
 
-        let args = build_args(&detail, &record, &source, &output, None);
+        let args = build_args(&detail, &record, &source, &output, None, None);
         let rendered =
             run_captured(&tools.ffmpeg, &args, Duration::from_secs(180)).expect("render");
         assert!(

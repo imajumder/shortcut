@@ -52,11 +52,19 @@ pub fn replace_for_clip(
 ) -> AppResult<SubtitleRecord> {
     let id = Uuid::new_v4().to_string();
     let transaction = connection.unchecked_transaction()?;
+    // Regenerating the text must not throw away the chosen caption style.
+    let style: String = transaction
+        .query_row(
+            "SELECT style_json FROM subtitles WHERE clip_id = ?1 ORDER BY created_at DESC LIMIT 1",
+            [clip_id],
+            |row| row.get(0),
+        )
+        .unwrap_or_else(|_| "{}".to_string());
     transaction.execute("DELETE FROM subtitles WHERE clip_id = ?1", [clip_id])?;
     transaction.execute(
         "INSERT INTO subtitles (id, clip_id, format, content, style_json, created_at)
-         VALUES (?1, ?2, ?3, ?4, '{}', ?5)",
-        params![id, clip_id, format, content, now],
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, clip_id, format, content, style, now],
     )?;
     transaction.commit()?;
 
@@ -67,6 +75,28 @@ pub fn replace_for_clip(
 pub fn delete_for_clip(connection: &Connection, clip_id: &str) -> AppResult<bool> {
     let deleted = connection.execute("DELETE FROM subtitles WHERE clip_id = ?1", [clip_id])?;
     Ok(deleted > 0)
+}
+
+/// Store the caption preset without touching the editable SRT text.
+pub fn set_style(
+    connection: &Connection,
+    clip_id: &str,
+    preset: &str,
+    _now: &str,
+) -> AppResult<SubtitleRecord> {
+    let style = serde_json::json!({ "preset": crate::captions::normalize_preset(preset) })
+        .to_string();
+    let changed = connection.execute(
+        "UPDATE subtitles SET style_json = ?1 WHERE clip_id = ?2",
+        params![style, clip_id],
+    )?;
+    if changed == 0 {
+        return Err(crate::error::AppError::not_found(
+            "Generate the captions before choosing a style.",
+        ));
+    }
+    get_by_clip(connection, clip_id)?
+        .ok_or_else(|| crate::error::AppError::internal("The saved captions could not be read."))
 }
 
 #[cfg(test)]

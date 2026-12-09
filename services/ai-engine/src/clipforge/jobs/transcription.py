@@ -111,11 +111,34 @@ def _segment_record(segment: Any) -> dict[str, Any]:
         # exp(avg log probability) in [0, 1]. This is a model score, not a
         # calibrated probability; the UI labels it as confidence.
         confidence = round(min(1.0, max(0.0, math.exp(float(average)))), 4)
+
+    # Real word timings feed the styled captions. Only words the model
+    # actually timed are kept - nothing is interpolated here.
+    words: list[dict[str, Any]] = []
+    for word in getattr(segment, "words", None) or []:
+        start = getattr(word, "start", None)
+        end = getattr(word, "end", None)
+        token = str(getattr(word, "word", "")).strip()
+        if (
+            isinstance(start, (int, float))
+            and isinstance(end, (int, float))
+            and end > start
+            and token
+        ):
+            words.append(
+                {
+                    "startMs": int(round(float(start) * 1000)),
+                    "endMs": int(round(float(end) * 1000)),
+                    "text": token,
+                }
+            )
+
     return {
         "startMs": int(round(float(segment.start) * 1000)),
         "endMs": int(round(float(segment.end) * 1000)),
         "text": text,
         "confidence": confidence,
+        "words": words,
     }
 
 
@@ -141,6 +164,7 @@ def transcribe(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
             samples,
             beam_size=1,
             vad_filter=True,
+            word_timestamps=True,
             language=language or None,
         )
         total = float(getattr(info, "duration", 0.0) or decoded_duration or 0.0)
@@ -156,6 +180,7 @@ def transcribe(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
                 samples,
                 beam_size=1,
                 vad_filter=False,
+                word_timestamps=True,
                 language=language or None,
             )
             total = float(getattr(info, "duration", 0.0) or decoded_duration or 0.0)

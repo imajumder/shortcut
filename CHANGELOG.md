@@ -7,6 +7,11 @@ versions follow Semantic Versioning.
 
 ### Added
 
+- **Text-based editing**: in the clip editor, transcript segments overlapping the clip can be selected and cut out of it; a cut in the middle splits a segment, with piece validation.
+- **Word-level styled captions**: the speech model now stores real word timings, and exports can burn them as ASS with `bold-pop` or `karaoke` presets (the editable SRT stays the source of truth).
+- **Smart vertical reframe**: an engine job samples frames per clip segment, tracks the largest face with OpenCV, and stores a subject center; exports with the `smart` crop mode follow the speaker, falling back to the frame center when no face is found.
+- **Waveform timeline** in the clip editor: peaks read from the extracted audio with draggable segment edges.
+- **Highlight feedback**: thumbs up/down on a highlight tunes the signal weights of the next detection run for that project, with the adjusted weights shown in the panel.
 - **Automate page** (replaces Link Socials): a background watch folder that
   processes new videos through the pipeline, immediately or at any number of
   scheduled times, delivers finished clips to a local folder or uploads them to
@@ -53,6 +58,8 @@ versions follow Semantic Versioning.
   text fields.
 - The project workspace stacks every analysis panel into one long page; the
   player and metadata stay visible and the panels are now tabs.
+- The UI now uses the logo's purple as its accent, a grouped sidebar (Workspace /
+  Automation / System), a bottom status bar and Overview stat cards.
 
 - Packaged transcription failed with `ONNXRuntimeError NO_SUCHFILE` for
   faster-whisper's Silero VAD asset. The engine build now collects

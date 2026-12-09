@@ -112,6 +112,33 @@ def parse_duration(raw: Any) -> int:
     return raw
 
 
+def parse_weights(raw: Any) -> dict[str, float]:
+    """Signal weights, optionally adjusted by user feedback.
+
+    The Rust core sends the project's tuned weights. They are validated and
+    renormalised here; an unknown signal is ignored and a bad value is an
+    error, never silently replaced.
+    """
+    if raw is None:
+        return dict(WEIGHTS)
+    if not isinstance(raw, dict):
+        raise JobError("weights must be an object.")
+
+    parsed: dict[str, float] = {}
+    for name, value in raw.items():
+        if name not in WEIGHTS:
+            continue
+        if not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise JobError("weights must be finite numbers.")
+        if float(value) <= 0:
+            raise JobError("weights must be positive.")
+        parsed[name] = float(value)
+    if not parsed:
+        raise JobError("weights must contain at least one known signal.")
+    total = sum(parsed.values())
+    return {name: value / total for name, value in parsed.items()}
+
+
 def parse_scenes(raw: Any) -> list[tuple[int, int]]:
     if raw is None:
         return []
@@ -290,6 +317,7 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     segments = parse_segments(params.get("transcript"))
     scenes = parse_scenes(params.get("scenes"))
     duration_ms = parse_duration(params.get("durationMs"))
+    weights = parse_weights(params.get("weights"))
 
     raw_audio = params.get("audioPath")
     if not isinstance(raw_audio, str) or not raw_audio:
@@ -349,11 +377,11 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
         if scenes:
             available["visual"] = visual
 
-        total_weight = sum(WEIGHTS[name] for name in available)
+        total_weight = sum(weights[name] for name in available)
         components = []
         points_total = 0.0
         for name, value in available.items():
-            weight = WEIGHTS[name] / total_weight
+            weight = weights[name] / total_weight
             points = weight * value
             points_total += points
             components.append(
@@ -389,7 +417,7 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
                 "scores": {
                     "components": components,
                     "availableSignals": sorted(available),
-                    "missingSignals": sorted(set(WEIGHTS) - set(available)),
+                    "missingSignals": sorted(set(weights) - set(available)),
                 },
             }
         )
@@ -408,7 +436,7 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
         "candidates": selected,
         "windowsScored": len(candidates),
         "sceneCount": len(scenes),
-        "weights": WEIGHTS,
+        "weights": weights,
     }
 
 

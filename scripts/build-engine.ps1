@@ -34,6 +34,7 @@ try {
     & $python -m PyInstaller --noconfirm --clean --onedir --name clipforge-engine `
         --paths src --distpath dist --workpath build --specpath build `
         --collect-data faster_whisper `
+        --collect-data cv2 `
         --hidden-import onnxruntime `
         --collect-all llama_cpp `
         packaging\engine_entry.py

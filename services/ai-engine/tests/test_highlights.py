@@ -12,6 +12,7 @@ import pytest
 from clipforge.jobs import JobContext, JobError
 from clipforge.jobs import highlights
 from clipforge.jobs.highlights import (
+    WEIGHTS,
     _lexical,
     _speech_score,
     build_windows,
@@ -19,7 +20,20 @@ from clipforge.jobs.highlights import (
     parse_duration,
     parse_scenes,
     parse_segments,
+    parse_weights,
 )
+
+
+def test_parse_weights_normalises_and_rejects_garbage() -> None:
+    assert parse_weights(None) == WEIGHTS
+
+    tuned = parse_weights({"speech": 2, "audio": 1, "unknown": 5})
+    assert tuned == {"speech": 2 / 3, "audio": 1 / 3}
+
+    for bad in ({"speech": 0}, {"speech": "fast"}, {"unknown": 1}):
+        with pytest.raises(JobError):
+            parse_weights(bad)
+
 
 
 def write_wav(path: Path, seconds: float = 60.0, amplitude: int = 8_000) -> None:

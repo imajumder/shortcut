@@ -102,6 +102,70 @@ pub fn create_clip(state: State<'_, AppState>, input: CreateClipInput) -> AppRes
         .with_connection(|connection| clips::require(connection, &clip_id))
 }
 
+/// Track the subject across this clip's segments and store the plan. The
+/// engine job reports real progress in the Processing panel; this command
+/// blocks (on a worker thread) until it finishes, then saves the result.
+#[tauri::command]
+pub async fn plan_clip_reframe(
+    state: State<'_, AppState>,
+    clip_id: String,
+) -> AppResult<ClipDetail> {
+    let clip = state
+        .db
+        .with_connection(|connection| clips::require(connection, &clip_id))?;
+    let media_id = clip.summary.media_id.clone().ok_or_else(|| {
+        AppError::validation("This clip is not linked to a media file any more.")
+    })?;
+    let segments: Vec<serde_json::Value> = clip
+        .segments
+        .iter()
+        .map(|segment| {
+            serde_json::json!({ "startMs": segment.start_ms, "endMs": segment.end_ms })
+        })
+        .collect();
+
+    let job = state.jobs.start_job_with(
+        &clip.summary.project_id,
+        &media_id,
+        crate::jobs::PLAN_REFRAME,
+        Some(serde_json::json!({ "segments": segments })),
+    )?;
+
+    let jobs = std::sync::Arc::clone(&state.jobs);
+    let job_id = job.id.clone();
+    let finished = tauri::async_runtime::spawn_blocking(move || {
+        jobs.wait_for_terminal(&job_id, std::time::Duration::from_secs(900))
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("The reframe task failed: {error}")))??;
+
+    if finished.status != crate::database::jobs::STATUS_COMPLETED {
+        return Err(AppError::validation(
+            finished
+                .error_message
+                .unwrap_or_else(|| "Subject tracking failed.".to_string()),
+        ));
+    }
+
+    let result: serde_json::Value =
+        serde_json::from_str(finished.result_json.as_deref().unwrap_or("{}"))
+            .unwrap_or_else(|_| serde_json::json!({}));
+    let plan = serde_json::json!({
+        "smart": true,
+        "segments": result.get("segments").cloned().unwrap_or_default(),
+        "width": result.get("width").cloned().unwrap_or_default(),
+        "height": result.get("height").cloned().unwrap_or_default(),
+    });
+
+    let now = now_rfc3339();
+    state.db.with_connection(|connection| {
+        clips::set_crop_plan(connection, &clip_id, &plan.to_string(), &now)
+    })?;
+    state
+        .db
+        .with_connection(|connection| clips::require(connection, &clip_id))
+}
+
 #[tauri::command]
 pub fn list_clips(state: State<'_, AppState>, project_id: String) -> AppResult<Vec<ClipSummary>> {
     state

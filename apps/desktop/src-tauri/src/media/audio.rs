@@ -9,6 +9,64 @@ use crate::error::{AppError, AppResult};
 
 use super::tools::{run_captured, ToolPaths};
 
+/// Peak envelope of a canonical mono 16-bit PCM WAV, normalised to 0..1.
+///
+/// This is the data behind the editor's waveform. It reads the WAV FFmpeg
+/// already produced for transcription - nothing is decoded twice.
+pub fn waveform_peaks(path: &Path, buckets: usize) -> AppResult<Vec<f32>> {
+    let buckets = buckets.clamp(8, 8_000);
+    let bytes = fs::read(path)?;
+
+    // Walk the RIFF chunks until the sample data.
+    let mut offset = 12usize; // "RIFF" <size> "WAVE"
+    let mut data: Option<&[u8]> = None;
+    while offset + 8 <= bytes.len() {
+        let id = &bytes[offset..offset + 4];
+        let size = u32::from_le_bytes([
+            bytes[offset + 4],
+            bytes[offset + 5],
+            bytes[offset + 6],
+            bytes[offset + 7],
+        ]) as usize;
+        let body_start = offset + 8;
+        let body_end = body_start.saturating_add(size).min(bytes.len());
+        if id == b"data" {
+            data = Some(&bytes[body_start..body_end]);
+            break;
+        }
+        offset = body_start + size + (size % 2);
+    }
+
+    let data = data.ok_or_else(|| {
+        AppError::validation("The extracted audio is not a readable WAV file.")
+    })?;
+    let sample_count = data.len() / 2;
+    if sample_count == 0 {
+        return Ok(vec![0.0; buckets]);
+    }
+
+    // One streaming pass: a three-hour recording must not become a huge Vec.
+    let per_bucket = sample_count.div_ceil(buckets).max(1);
+    let mut peaks: Vec<f32> = Vec::with_capacity(buckets);
+    for chunk in data.chunks(per_bucket * 2) {
+        let mut peak = 0.0f32;
+        for pair in chunk.chunks_exact(2) {
+            let sample = i16::from_le_bytes([pair[0], pair[1]]);
+            peak = peak.max(sample.unsigned_abs() as f32 / 32_768.0);
+        }
+        peaks.push(peak);
+    }
+    peaks.resize(buckets, 0.0);
+
+    let max = peaks.iter().copied().fold(0.0f32, f32::max);
+    if max > 0.0 {
+        for peak in &mut peaks {
+            *peak = (*peak / max).min(1.0);
+        }
+    }
+    Ok(peaks)
+}
+
 /// Extract a canonical mono 16 kHz 16-bit PCM WAV for speech recognition.
 /// The temporary file is renamed into place so a cancelled or failed run never
 /// leaves a half-written WAV that the engine would try to transcribe.
@@ -154,6 +212,38 @@ mod tests {
             })
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn waveform_peaks_are_normalised_and_bounded() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("tone.wav");
+        let samples: Vec<i16> = (0..1_600)
+            .map(|index| if index % 2 == 0 { 16_384 } else { -8_192 })
+            .collect();
+
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&((36 + samples.len() * 2) as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&((samples.len() * 2) as u32).to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        fs::write(&path, &bytes).expect("write wav");
+
+        let peaks = waveform_peaks(&path, 8).expect("peaks");
+        assert_eq!(peaks.len(), 8);
+        assert!(peaks.iter().all(|peak| (0.0..=1.0).contains(peak)));
+        assert!((peaks.iter().copied().fold(0.0f32, f32::max) - 1.0).abs() < 1e-6);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -65,6 +65,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 6)?;
         transaction.commit()?;
         version = 6;
+    }
+
+    if version < 7 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V7)?;
+        transaction.pragma_update(None, "user_version", 7)?;
+        transaction.commit()?;
+        version = 7;
     }
 
     Ok(version)
@@ -314,6 +322,25 @@ CREATE TABLE watched_files (
 );
 
 CREATE INDEX idx_watched_status ON watched_files(status, discovered_at);
+"#;
+
+/// v7 adds word-level timings (styled captions) and stores user feedback on
+/// highlights so the scorer can adapt per project. Feedback snapshots the
+/// score breakdown because highlight rows are replaced on every run.
+const SCHEMA_V7: &str = r#"
+ALTER TABLE transcript_segments ADD COLUMN words_json TEXT;
+
+CREATE TABLE highlight_feedback (
+    id          TEXT PRIMARY KEY,
+    project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    highlight_id TEXT NOT NULL,
+    verdict     TEXT NOT NULL,
+    scores_json TEXT NOT NULL DEFAULT '{}',
+    created_at  TEXT NOT NULL,
+    CHECK (verdict IN ('up','down'))
+);
+
+CREATE INDEX idx_feedback_project ON highlight_feedback(project_id, created_at);
 "#;
 
 #[cfg(test)]

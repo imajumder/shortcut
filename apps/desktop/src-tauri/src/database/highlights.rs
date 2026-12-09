@@ -85,6 +85,131 @@ pub fn list_by_media(connection: &Connection, media_id: &str) -> AppResult<Vec<H
     Ok(rows)
 }
 
+/// Base signal weights. Kept in sync with `services/ai-engine/highlights.py`;
+/// the engine renormalises whatever it receives.
+pub const BASE_WEIGHTS: [(&str, f64); 4] = [
+    ("speech", 0.35),
+    ("audio", 0.30),
+    ("lexical", 0.20),
+    ("visual", 0.15),
+];
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackSummary {
+    pub up: i64,
+    pub down: i64,
+    /// Adjusted weights for the next highlight run (sum to 1).
+    pub weights: std::collections::BTreeMap<String, f64>,
+}
+
+/// Replace this highlight's verdict. Feedback snapshots the score breakdown
+/// because candidates are replaced on every run.
+pub fn record_feedback(
+    connection: &Connection,
+    project_id: &str,
+    highlight_id: &str,
+    verdict: &str,
+    scores_json: &str,
+    now: &str,
+) -> AppResult<()> {
+    let transaction = connection.unchecked_transaction()?;
+    transaction.execute(
+        "DELETE FROM highlight_feedback WHERE highlight_id = ?1",
+        [highlight_id],
+    )?;
+    transaction.execute(
+        "INSERT INTO highlight_feedback
+            (id, project_id, highlight_id, verdict, scores_json, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            Uuid::new_v4().to_string(),
+            project_id,
+            highlight_id,
+            verdict,
+            scores_json,
+            now
+        ],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub fn get(connection: &Connection, highlight_id: &str) -> AppResult<Option<HighlightRecord>> {
+    let mut statement = connection.prepare(&format!("{SELECT} WHERE id = ?1"))?;
+    let mut rows = statement.query_map([highlight_id], map_row)?;
+    match rows.next() {
+        Some(row) => Ok(Some(row?)),
+        None => Ok(None),
+    }
+}
+
+/// Turn thumbs up/down into adjusted signal weights for this project.
+///
+/// A liked highlight pushes up the signals that contributed to it; a disliked
+/// one pushes them down. The adjustment is exponential and clamped, and the
+/// result is renormalised, so a handful of votes shifts the ranking without
+/// ever ignoring a signal completely.
+pub fn feedback_summary(connection: &Connection, project_id: &str) -> AppResult<FeedbackSummary> {
+    let mut statement = connection.prepare(
+        "SELECT verdict, scores_json FROM highlight_feedback
+         WHERE project_id = ?1 ORDER BY created_at DESC LIMIT 100",
+    )?;
+    let rows = statement.query_map([project_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+
+    let mut up = 0i64;
+    let mut down = 0i64;
+    let mut adjustment: std::collections::BTreeMap<&str, f64> =
+        BASE_WEIGHTS.iter().map(|(name, _)| (*name, 0.0)).collect();
+
+    for row in rows {
+        let (verdict, scores_json) = row?;
+        let sign = if verdict == "up" {
+            up += 1;
+            1.0
+        } else {
+            down += 1;
+            -1.0
+        };
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&scores_json) {
+            if let Some(components) = value.get("components").and_then(|list| list.as_array()) {
+                for component in components {
+                    let Some(signal) = component.get("signal").and_then(|item| item.as_str())
+                    else {
+                        continue;
+                    };
+                    let normalized = component
+                        .get("normalized")
+                        .and_then(|item| item.as_f64())
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0);
+                    if let Some(entry) = adjustment.get_mut(signal) {
+                        *entry += sign * normalized;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut raw: Vec<(&str, f64)> = Vec::new();
+    let mut total = 0.0;
+    for (name, base) in BASE_WEIGHTS {
+        let delta = adjustment.get(name).copied().unwrap_or(0.0);
+        let value = base * (0.35 * delta).exp().clamp(0.5, 2.0);
+        total += value;
+        raw.push((name, value));
+    }
+
+    let mut weights = std::collections::BTreeMap::new();
+    for (name, value) in raw {
+        weights.insert(name.to_string(), (value / total * 10_000.0).round() / 10_000.0);
+    }
+
+    Ok(FeedbackSummary { up, down, weights })
+}
+
 /// The deterministic shortlist sent to the LLM. The same ordering is used when
 /// applying its answer, so indices map back safely.
 pub fn list_top(

@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
-import { Plus, Trash2, Wand2 } from "lucide-react";
+import { Focus, Plus, Scissors, Trash2, Wand2 } from "lucide-react";
 import { api, toApiError } from "../../services/api";
 import { useAppStore } from "../../stores/appStore";
 import type {
   ClipDetail,
   ClipOptions,
   SubtitleRecord,
+  TranscriptRecord,
   UpdateClipInput,
 } from "../../types";
 import { formatDuration } from "../../utils/format";
 import { Button } from "../common/Button";
 import { Modal } from "../common/Modal";
+import { Waveform } from "./Waveform";
 
 interface ClipEditorModalProps {
   clip: ClipDetail;
@@ -28,7 +30,22 @@ interface SegmentDraft {
 }
 
 const DEFAULT_ASPECT_RATIOS = ["9:16", "4:5", "1:1", "16:9"];
-const DEFAULT_CROP_MODES = ["center", "top", "bottom"];
+const DEFAULT_CROP_MODES = ["center", "top", "bottom", "left", "right", "smart"];
+const CAPTION_STYLES = [
+  { id: "clean", label: "Clean (plain subtitles)" },
+  { id: "bold-pop", label: "Bold pop (active word highlighted)" },
+  { id: "karaoke", label: "Karaoke (words fill as spoken)" },
+] as const;
+
+function captionPreset(styleJson: string | undefined): string {
+  if (!styleJson) return "clean";
+  try {
+    const value = JSON.parse(styleJson) as { preset?: unknown };
+    return typeof value.preset === "string" ? value.preset : "clean";
+  } catch {
+    return "clean";
+  }
+}
 
 function toSeconds(ms: number): string {
   return (ms / 1000).toFixed(2);
@@ -62,6 +79,47 @@ export function ClipEditorModal({
   const [captions, setCaptions] = useState<SubtitleRecord | null>(null);
   const [captionText, setCaptionText] = useState("");
   const [captionBusy, setCaptionBusy] = useState(false);
+  const [captionStyle, setCaptionStyle] = useState("clean");
+
+  // Text-based editing: transcript segments overlapping the clip can be cut
+  // out of it, which is the same edit as dragging the segment handles.
+  const [transcript, setTranscript] = useState<TranscriptRecord | null>(null);
+  const [transcriptState, setTranscriptState] = useState<"loading" | "ready">(
+    clip.mediaId ? "loading" : "ready",
+  );
+  const [cutSelection, setCutSelection] = useState<Record<number, boolean>>({});
+
+  // Waveform peaks come from the audio transcription already extracted.
+  const [waveform, setWaveform] = useState<number[] | null>(null);
+  const [waveformError, setWaveformError] = useState<string | null>(null);
+  const [framing, setFraming] = useState(false);
+
+  useEffect(() => {
+    const mediaId = clip.mediaId;
+    if (!mediaId) return;
+    let active = true;
+    api.getTranscript(mediaId).then(
+      (record) => {
+        if (!active) return;
+        setTranscript(record);
+        setTranscriptState("ready");
+      },
+      () => {
+        if (active) setTranscriptState("ready");
+      },
+    );
+    api.getWaveform(mediaId, 1200).then(
+      (peaks) => {
+        if (active) setWaveform(peaks);
+      },
+      (error: unknown) => {
+        if (active) setWaveformError(toApiError(error).message);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [clip.mediaId]);
 
   // Load saved captions for this clip without setting state synchronously.
   useEffect(() => {
@@ -71,6 +129,7 @@ export function ClipEditorModal({
         if (!active || !record) return;
         setCaptions(record);
         setCaptionText(record.content);
+        setCaptionStyle(captionPreset(record.styleJson));
       },
       () => {
         // A missing caption row is normal; real errors surface on actions.
@@ -93,6 +152,12 @@ export function ClipEditorModal({
       } else {
         setCaptions(result);
         setCaptionText(result.content);
+        // A newly generated caption row starts with the previous style; apply
+        // the one the user picked in this session.
+        if (captionStyle !== "clean") {
+          const styled = await api.setClipCaptionStyle(clip.id, captionStyle);
+          setCaptions(styled);
+        }
       }
     } catch (actionError) {
       pushToast({
@@ -125,6 +190,59 @@ export function ClipEditorModal({
     0,
   );
 
+  // Transcript segments that overlap the clip right now.
+  const cuttable = (transcript?.segments ?? []).filter((segment) =>
+    validSegments.some(
+      (clipSegment) =>
+        segment.endMs > clipSegment.startMs && segment.startMs < clipSegment.endMs,
+    ),
+  );
+  const hasCutSelection = Object.values(cutSelection).some(Boolean);
+
+  /**
+   * Subtract the selected speech ranges from the clip's segments. This is the
+   * text equivalent of trimming the timeline: a cut in the middle splits one
+   * segment into two, and pieces shorter than 300 ms are dropped.
+   */
+  const removeSelectedRanges = () => {
+    const cuts = cuttable
+      .filter((_, index) => cutSelection[index])
+      .map((segment) => ({ startMs: segment.startMs, endMs: segment.endMs }));
+    if (cuts.length === 0) return;
+
+    const MIN_PIECE_MS = 300;
+    const next: SegmentDraft[] = [];
+    for (const segment of validSegments) {
+      let pieces = [{ start: segment.startMs, end: segment.endMs }];
+      for (const cut of cuts) {
+        pieces = pieces.flatMap((piece) => {
+          const overlapStart = Math.max(piece.start, cut.startMs);
+          const overlapEnd = Math.min(piece.end, cut.endMs);
+          if (overlapEnd <= overlapStart) return [piece];
+          const kept: Array<{ start: number; end: number }> = [];
+          if (overlapStart - piece.start >= MIN_PIECE_MS) {
+            kept.push({ start: piece.start, end: overlapStart });
+          }
+          if (piece.end - overlapEnd >= MIN_PIECE_MS) {
+            kept.push({ start: overlapEnd, end: piece.end });
+          }
+          return kept;
+        });
+      }
+      for (const piece of pieces) {
+        next.push({ start: toSeconds(piece.start), end: toSeconds(piece.end) });
+      }
+    }
+
+    if (next.length === 0) {
+      setError("Those cuts would remove the entire clip. Select fewer ranges.");
+      return;
+    }
+    setError(null);
+    setSegments(next);
+    setCutSelection({});
+  };
+
   const updateSegment = (index: number, key: keyof SegmentDraft, value: string) =>
     setSegments((current) =>
       current.map((segment, position) =>
@@ -155,6 +273,29 @@ export function ClipEditorModal({
 
   const removeSegment = (index: number) =>
     setSegments((current) => current.filter((_, position) => position !== index));
+
+  /** Ask the engine to track the subject; it stores the plan and sets smart crop. */
+  const planFraming = async () => {
+    setFraming(true);
+    try {
+      const updated = await api.planClipReframe(clip.id);
+      setCropMode(updated.cropMode);
+      pushToast({
+        kind: "success",
+        title: "Subject tracking saved",
+        detail:
+          "Exports now follow the speaker. Press Save clip to keep your other edits.",
+      });
+    } catch (framingError) {
+      pushToast({
+        kind: "error",
+        title: "Could not track the subject",
+        detail: toApiError(framingError).message,
+      });
+    } finally {
+      setFraming(false);
+    }
+  };
 
   const save = async () => {
     setError(null);
@@ -291,6 +432,18 @@ export function ClipEditorModal({
               ))}
             </select>
           </label>
+          <div className="field">
+            <span className="field__label">Vertical reframe</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Focus size={14} />}
+              loading={framing}
+              onClick={() => void planFraming()}
+            >
+              Track the subject
+            </Button>
+          </div>
         </div>
 
         <div className="segment-editor">
@@ -308,6 +461,20 @@ export function ClipEditorModal({
               Add from player
             </Button>
           </div>
+
+          {waveform && durationMs ? (
+            <Waveform
+              peaks={waveform}
+              durationMs={durationMs}
+              segments={parsed}
+              onChange={(index, startMs, endMs) => {
+                updateSegment(index, "start", toSeconds(startMs));
+                updateSegment(index, "end", toSeconds(endMs));
+              }}
+            />
+          ) : waveformError ? (
+            <p className="segment-editor__hint">{waveformError}</p>
+          ) : null}
 
           {segments.map((segment, index) => (
             <div className="segment-row" key={index}>
@@ -352,6 +519,64 @@ export function ClipEditorModal({
             “Add from player” starts at the current playback position and runs
             for 10 seconds (or to the end of the file).
           </p>
+        </div>
+
+        <div className="segment-editor">
+          <div className="segment-editor__head">
+            <span className="field__label">Edit from transcript</span>
+            {cuttable.length > 0 ? (
+              <span className="segment-editor__hint">
+                {cuttable.length} overlapping segment
+                {cuttable.length === 1 ? "" : "s"}
+              </span>
+            ) : null}
+          </div>
+
+          {transcriptState === "loading" ? (
+            <p className="segment-editor__hint">Loading the transcript…</p>
+          ) : !transcript ? (
+            <p className="segment-editor__hint">
+              No transcript yet. Transcribe the file to edit the clip by text.
+            </p>
+          ) : cuttable.length === 0 ? (
+            <p className="segment-editor__hint">
+              No speech overlaps these segments.
+            </p>
+          ) : (
+            <>
+              <ul className="cut-list">
+                {cuttable.map((segment, index) => (
+                  <li key={segment.seq}>
+                    <label className="cut-row">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(cutSelection[index])}
+                        onChange={(event) =>
+                          setCutSelection((current) => ({
+                            ...current,
+                            [index]: event.target.checked,
+                          }))
+                        }
+                      />
+                      <span className="cut-row__time">
+                        {formatDuration(segment.startMs)}
+                      </span>
+                      <span className="cut-row__text">{segment.text}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<Scissors size={13} />}
+                disabled={!hasCutSelection}
+                onClick={removeSelectedRanges}
+              >
+                Remove selected from clip
+              </Button>
+            </>
+          )}
         </div>
 
         <div className="segment-editor">
@@ -403,6 +628,35 @@ export function ClipEditorModal({
             </div>
           </div>
 
+          <label className="field">
+            <span className="field__label">Caption style (burned into the export)</span>
+            <select
+              className="input"
+              value={captionStyle}
+              onChange={(event) => {
+                const next = event.target.value;
+                setCaptionStyle(next);
+                if (captions) {
+                  api.setClipCaptionStyle(clip.id, next).then(
+                    (saved) => setCaptions(saved),
+                    (styleError: unknown) =>
+                      pushToast({
+                        kind: "error",
+                        title: "Could not save the caption style",
+                        detail: toApiError(styleError).message,
+                      }),
+                  );
+                }
+              }}
+            >
+              {CAPTION_STYLES.map((style) => (
+                <option key={style.id} value={style.id}>
+                  {style.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
           <textarea
             className="input input--textarea caption-textarea"
             rows={6}
@@ -413,8 +667,10 @@ export function ClipEditorModal({
           />
           <p className="segment-editor__hint">
             Auto caption needs a transcript. Cues are remapped onto this clip's
-            edited timeline and burned into exports. You can edit the SRT text
-            before saving; invalid timing is rejected.
+            edited timeline and burned into exports. Styled presets use the
+            word timings from the speech model; older transcripts fall back to
+            plain subtitles. You can edit the SRT text before saving; invalid
+            timing is rejected.
           </p>
         </div>
 

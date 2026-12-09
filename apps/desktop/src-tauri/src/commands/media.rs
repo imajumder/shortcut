@@ -9,6 +9,32 @@ use crate::filesystem;
 use crate::media::{self, MediaCapabilities, ToolPaths};
 use crate::state::AppState;
 
+/// Peak envelope for the clip editor's waveform, read from the WAV that
+/// transcription already extracted. Requires a transcription to have run.
+#[tauri::command]
+pub fn get_waveform(
+    state: State<'_, AppState>,
+    media_id: String,
+    buckets: Option<usize>,
+) -> AppResult<Vec<f32>> {
+    let media = state.db.with_connection(|connection| {
+        crate::database::media::require(connection, &media_id)
+    })?;
+    let directory = state.db.with_connection(|connection| {
+        crate::database::projects::directory(connection, &media.project_id)
+    })?;
+    let audio = PathBuf::from(directory)
+        .join("analysis")
+        .join("audio")
+        .join(format!("{media_id}.wav"));
+    if !audio.is_file() {
+        return Err(AppError::validation(
+            "Run transcription first: the waveform is read from the extracted audio.",
+        ));
+    }
+    crate::media::audio::waveform_peaks(&audio, buckets.unwrap_or(1200))
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaItem {

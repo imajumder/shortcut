@@ -10,7 +10,26 @@ import pytest
 
 from clipforge.jobs import JobCancelled, JobContext, JobError
 from clipforge.jobs import scenes
-from clipforge.jobs.scenes import THUMBNAIL_NAME, thumbnail_name
+from clipforge.jobs.scenes import THUMBNAIL_NAME, regroup, thumbnail_name
+
+
+def test_regroup_respects_the_clip_length_limits() -> None:
+    # Three 2 s scenes become one 6 s scene when 5 s is the minimum.
+    assert regroup([(0, 2_000), (2_000, 4_000), (4_000, 6_000)], 5_000, 60_000) == [
+        (0, 6_000)
+    ]
+
+    # A 12 s scene splits into pieces no longer than 5 s, without losing time.
+    pieces = regroup([(0, 12_000)], 2_000, 5_000)
+    assert len(pieces) == 3
+    assert pieces[0][0] == 0
+    assert pieces[-1][1] == 12_000
+    assert all(end - start <= 5_000 for start, end in pieces)
+
+    # A short tail joins its neighbour instead of staying a sliver.
+    assert regroup([(0, 6_000), (6_000, 7_000)], 5_000, 60_000) == [(0, 7_000)]
+
+    assert regroup([], 5_000, 60_000) == []
 
 
 def emit_noop(event: str, job_id: str, data: dict[str, Any]) -> None:

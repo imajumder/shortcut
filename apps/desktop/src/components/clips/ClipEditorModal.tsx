@@ -30,7 +30,16 @@ interface SegmentDraft {
 }
 
 const DEFAULT_ASPECT_RATIOS = ["9:16", "4:5", "1:1", "16:9"];
-const DEFAULT_CROP_MODES = ["center", "top", "bottom", "left", "right", "smart"];
+const DEFAULT_CROP_MODES = [
+  "blur",
+  "fit",
+  "center",
+  "top",
+  "bottom",
+  "left",
+  "right",
+  "smart",
+];
 const CAPTION_STYLES = [
   { id: "clean", label: "Clean (plain subtitles)" },
   { id: "bold-pop", label: "Bold pop (active word highlighted)" },

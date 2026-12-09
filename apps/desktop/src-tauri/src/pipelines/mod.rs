@@ -292,9 +292,22 @@ impl PipelineManager {
         self.stage(run, "highlights")?;
         self.run_job(run, receiver, cancel, "detect_highlights")?;
 
+        // Ranking needs text to reason about: a no-speech file (music, SFX)
+        // has an empty transcript, so the stage is skipped instead of wasting
+        // minutes on empty candidates.
+        let has_speech = self
+            .db
+            .with_connection(|connection| {
+                Ok::<bool, AppError>(
+                    transcripts::get_by_media(connection, &run.media_id)?
+                        .map(|transcript| !transcript.segments.is_empty())
+                        .unwrap_or(false),
+                )
+            })
+            .unwrap_or(false);
         // LLM ranking is best effort: a failure keeps the heuristic ranking.
         let llm = self.jobs.llm_status();
-        if llm.available && llm.ranking_enabled {
+        if has_speech && llm.available && llm.ranking_enabled {
             self.stage(run, "ranking")?;
             if let Err(error) = self.run_job(run, receiver, cancel, "rank_highlights") {
                 match error {
@@ -475,9 +488,9 @@ impl PipelineManager {
             .with_connection(|connection| highlights::list_top(connection, &run.media_id, limit))
             .map_err(|error| StageError::Failed(error.to_string()))?;
         if candidates.is_empty() {
-            return Err(StageError::Failed(
-                "No highlights were produced.".to_string(),
-            ));
+            // No speech and no scored candidate is not a failed run: draft
+            // clips from the strongest visual moments instead.
+            return self.create_fallback_clips(run, settings, cancel);
         }
 
         let transcript = self
@@ -540,6 +553,95 @@ impl PipelineManager {
                 }
             }
 
+            clip_ids.push(clip_id);
+        }
+
+        Ok(clip_ids)
+    }
+
+    /// Draft clips when no highlight candidate exists (typically a video with
+    /// no speech). Uses the longest detected scenes, or evenly spaced windows
+    /// over the duration when a file has no scenes, and respects the configured
+    /// clip length limits.
+    fn create_fallback_clips(
+        &self,
+        run: &PipelineRecord,
+        settings: &AutomationSettings,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<String>, StageError> {
+        let now = now_rfc3339();
+        let media = self
+            .db
+            .with_connection(|connection| crate::database::media::require(connection, &run.media_id))
+            .map_err(|error| StageError::Failed(error.to_string()))?;
+        let duration = media.duration_ms.unwrap_or(0);
+        let min_ms = settings.min_clip_ms.max(1);
+        let max_ms = settings.max_clip_ms.max(min_ms);
+
+        let mut ranges: Vec<(i64, i64)> = self
+            .db
+            .with_connection(|connection| {
+                crate::database::scenes::list_by_media(connection, &run.media_id)
+            })
+            .map_err(|error| StageError::Failed(error.to_string()))?
+            .into_iter()
+            .map(|scene| (scene.start_ms, scene.end_ms))
+            .collect();
+
+        if ranges.is_empty() && duration > 0 {
+            let step = ((min_ms + max_ms) / 2).max(1);
+            let mut cursor = 0;
+            while cursor < duration {
+                ranges.push((cursor, (cursor + step).min(duration)));
+                cursor += step;
+            }
+        }
+
+        // The most substantial moments first, then back into time order.
+        ranges.sort_by_key(|(start, end)| std::cmp::Reverse(end - start));
+        ranges.truncate(settings.draft_clips.clamp(1, 10) as usize);
+        ranges.sort_by_key(|(start, _)| *start);
+        if ranges.is_empty() {
+            return Err(StageError::Failed(
+                "This file has no moments to draft clips from.".to_string(),
+            ));
+        }
+
+        let clock = |ms: i64| {
+            let total = ms.max(0) / 1000;
+            format!("{}:{:02}", total / 60, total % 60)
+        };
+        let mut clip_ids = Vec::new();
+        for (index, (start, end)) in ranges.into_iter().enumerate() {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(StageError::Cancelled);
+            }
+            let name = format!("Moment {} · {}", index + 1, clock(start));
+            let description = format!(
+                "Draft from {} to {} (no speech detected; chosen from scenes and audio).",
+                clock(start),
+                clock(end)
+            );
+            let fields = ClipFields {
+                name: &name,
+                title: &name,
+                description: &description,
+                aspect_ratio: &settings.aspect_ratio,
+                crop_mode: &settings.crop_mode,
+            };
+            let clip_id = self
+                .db
+                .with_connection(|connection| {
+                    clips::create(
+                        connection,
+                        &run.project_id,
+                        &run.media_id,
+                        &fields,
+                        &[(start, end)],
+                        &now,
+                    )
+                })
+                .map_err(|error| StageError::Failed(error.to_string()))?;
             clip_ids.push(clip_id);
         }
 

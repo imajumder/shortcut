@@ -82,6 +82,9 @@ enum JobPlan {
     DetectScenes {
         source: PathBuf,
         thumbnail_dir: PathBuf,
+        /// Shortest/longest scene the analysis may produce.
+        min_ms: i64,
+        max_ms: i64,
     },
     Highlights {
         source: PathBuf,
@@ -91,6 +94,9 @@ enum JobPlan {
         duration_ms: Option<i64>,
         /// Signal weights adjusted from the user's thumbs up/down.
         weights: Value,
+        /// Clip length limits from Settings.
+        min_ms: i64,
+        max_ms: i64,
     },
     RankHighlights {
         candidates: Value,
@@ -489,6 +495,19 @@ impl JobManager {
         }
     }
 
+    /// Clip length limits from Settings. Validated when saved; clamped here so
+    /// a hand-edited database can never produce a reversed range.
+    fn clip_length(&self) -> (i64, i64) {
+        self.db
+            .with_connection(crate::automation::AutomationSettings::load)
+            .map(|settings| {
+                let min = settings.min_clip_ms.max(1_000);
+                let max = settings.max_clip_ms.max(min + 1);
+                (min, max)
+            })
+            .unwrap_or((5_000, 60_000))
+    }
+
     pub fn transcription_status(&self) -> TranscriptionStatus {
         let model = self.selected_speech_model();
         let directory = self.model_dir(model);
@@ -671,9 +690,12 @@ impl JobManager {
                     .join("scenes")
                     .join(&media.id)
                     .join(&job_id);
+                let (min_ms, max_ms) = self.clip_length();
                 JobPlan::DetectScenes {
                     source: PathBuf::from(&media.path),
                     thumbnail_dir,
+                    min_ms,
+                    max_ms,
                 }
             }
             DETECT_HIGHLIGHTS => {
@@ -705,6 +727,7 @@ impl JobManager {
                         highlights::feedback_summary(connection, project_id)
                     })?
                     .weights;
+                let (min_ms, max_ms) = self.clip_length();
 
                 JobPlan::Highlights {
                     source: PathBuf::from(&media.path),
@@ -716,6 +739,8 @@ impl JobManager {
                     scenes: Value::Array(scenes_json),
                     duration_ms: media.duration_ms,
                     weights: serde_json::to_value(weights)?,
+                    min_ms,
+                    max_ms,
                 }
             }
             RANK_HIGHLIGHTS => {
@@ -925,9 +950,13 @@ impl JobManager {
             JobPlan::DetectScenes {
                 source,
                 thumbnail_dir,
+                min_ms,
+                max_ms,
             } => json!({
                 "path": source,
                 "thumbnailDir": thumbnail_dir,
+                "minMs": min_ms,
+                "maxMs": max_ms,
             }),
             JobPlan::Transcribe {
                 source,
@@ -953,6 +982,8 @@ impl JobManager {
                 scenes,
                 duration_ms,
                 weights,
+                min_ms,
+                max_ms,
             } => {
                 if let Err(error) = self.prepare_audio(&job_id, &source, &audio, duration_ms) {
                     self.fail_job(&job_id, &error.to_string());
@@ -965,6 +996,8 @@ impl JobManager {
                     "durationMs": duration_ms,
                     "maxCandidates": 10,
                     "weights": weights,
+                    "minWindowMs": min_ms,
+                    "maxWindowMs": max_ms,
                 })
             }
             JobPlan::Reframe { source, segments } => json!({

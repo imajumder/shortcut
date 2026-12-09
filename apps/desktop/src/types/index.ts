@@ -422,6 +422,9 @@ export interface AutomationSettings {
   draftClips: number;
   aspectRatio: string;
   cropMode: string;
+  /** Shortest/longest clip the analysis may produce, in milliseconds. */
+  minClipMs: number;
+  maxClipMs: number;
 }
 
 // --- Automate (background watch folder) -------------------------------------

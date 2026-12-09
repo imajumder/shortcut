@@ -6,8 +6,12 @@ use crate::error::{AppError, AppResult};
 
 pub const ASPECT_RATIOS: &[&str] = &["9:16", "4:5", "1:1", "16:9"];
 /// `top`/`bottom` anchor a vertical crop, `left`/`right` a horizontal one,
-/// `smart` follows the subject tracked by the reframe planner.
-pub const CROP_MODES: &[&str] = &["center", "top", "bottom", "left", "right", "smart"];
+/// `smart` follows the subject tracked by the reframe planner, `fit` letterboxes
+/// the whole frame and `blur` shows it over a blurred fill. The last two crop
+/// nothing away, which is what a landscape recording needs in a vertical export.
+pub const CROP_MODES: &[&str] = &[
+    "blur", "fit", "center", "top", "bottom", "left", "right", "smart",
+];
 pub const MAX_SEGMENTS: usize = 50;
 
 /// A clip is a non-destructive edit: it references ranges of a source file and

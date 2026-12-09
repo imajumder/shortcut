@@ -189,7 +189,7 @@ const PIPELINE_STAGES = [
 function stageState(
   stage: string,
   record: PipelineRecord,
-): "done" | "active" | "pending" | "failed" {
+): "done" | "active" | "pending" | "failed" | "skipped" {
   if (stage === record.stage) {
     if (record.status === "completed") return "done";
     if (record.status === "failed") return "failed";
@@ -199,6 +199,9 @@ function stageState(
   // A stage is only done if the run actually entered it; the LLM stage can be
   // skipped, so index arithmetic alone would lie.
   if ((record.stages ?? []).includes(stage)) return "done";
+  // A finished run that never entered a stage skipped it (for example
+  // ranking on a file without speech).
+  if (record.status === "completed") return "skipped";
   return "pending";
 }
 
@@ -1804,6 +1807,13 @@ export function ProjectDetail() {
                             )
                             .join(" · ")}{" "}
                           - the next run uses these weights.
+                        </p>
+                      ) : null}
+                      {highlights.length > 0 &&
+                      (!transcript || transcript.segments.length === 0) ? (
+                        <p className="job-panel__hint">
+                          No speech in this file: these highlights were scored
+                          from audio energy and scene changes only.
                         </p>
                       ) : null}
                       <div className="selection-bar">

@@ -156,7 +156,24 @@ def parse_scenes(raw: Any) -> list[tuple[int, int]]:
     return scenes
 
 
-def build_windows(segments: list[_Segment], scenes: list[tuple[int, int]]) -> list[tuple[int, int]]:
+def parse_window_limits(params: dict[str, Any]) -> tuple[int, int, int]:
+    """Clip length limits from Settings, plus the target (their midpoint)."""
+    raw_min = params.get("minWindowMs", MIN_WINDOW_MS)
+    raw_max = params.get("maxWindowMs", MAX_WINDOW_MS)
+    if not isinstance(raw_min, int) or not isinstance(raw_max, int):
+        raise JobError("minWindowMs and maxWindowMs must be integers.")
+    if raw_min < 1_000 or raw_max > 600_000 or raw_min >= raw_max:
+        raise JobError("The clip length limits are invalid.")
+    return raw_min, raw_max, (raw_min + raw_max) // 2
+
+
+def build_windows(
+    segments: list[_Segment],
+    scenes: list[tuple[int, int]],
+    min_ms: int = MIN_WINDOW_MS,
+    max_ms: int = MAX_WINDOW_MS,
+    target_ms: int = TARGET_WINDOW_MS,
+) -> list[tuple[int, int]]:
     """Group segments into windows that break on pauses, scene cuts and length."""
     scene_starts = [start for start, _ in scenes]
     windows: list[tuple[int, int]] = []
@@ -183,8 +200,8 @@ def build_windows(segments: list[_Segment], scenes: list[tuple[int, int]]) -> li
         gap = segment.start_ms - current_end
         length = current_end - current_start
         scene_cut = any(current_start < start < segment.start_ms for start in scene_starts)
-        too_long = segment.end_ms - current_start > MAX_WINDOW_MS
-        long_enough = length >= TARGET_WINDOW_MS
+        too_long = segment.end_ms - current_start > max_ms
+        long_enough = length >= target_ms
 
         if gap > PAUSE_BREAK_MS or scene_cut or too_long or (long_enough and gap > 0):
             flush()
@@ -197,12 +214,16 @@ def build_windows(segments: list[_Segment], scenes: list[tuple[int, int]]) -> li
     return [
         (start, end)
         for start, end in windows
-        if end - start >= MIN_WINDOW_MS or len(windows) == 1
+        if end - start >= min_ms or len(windows) == 1
     ]
 
 
 def fallback_windows(
-    scenes: list[tuple[int, int]], duration_ms: int
+    scenes: list[tuple[int, int]],
+    duration_ms: int,
+    min_ms: int = MIN_WINDOW_MS,
+    max_ms: int = MAX_WINDOW_MS,
+    target_ms: int = TARGET_WINDOW_MS,
 ) -> list[tuple[int, int]]:
     """Windows for audio-only files: scene boundaries, or a fixed grid.
 
@@ -218,7 +239,7 @@ def fallback_windows(
             if stop > start:
                 spans.append((start, stop))
     if not spans and duration_ms > 0:
-        step = TARGET_WINDOW_MS
+        step = target_ms
         cursor = 0
         while cursor < duration_ms and len(spans) < MAX_WINDOWS:
             spans.append((cursor, min(cursor + step, duration_ms)))
@@ -226,10 +247,10 @@ def fallback_windows(
 
     windows: list[tuple[int, int]] = []
     for start, end in spans:
-        while end - start > MAX_WINDOW_MS and len(windows) < MAX_WINDOWS:
-            windows.append((start, start + TARGET_WINDOW_MS))
-            start += TARGET_WINDOW_MS
-        if end - start >= MIN_WINDOW_MS or (not windows and end > start):
+        while end - start > max_ms and len(windows) < MAX_WINDOWS:
+            windows.append((start, start + target_ms))
+            start += target_ms
+        if end - start >= min_ms or (not windows and end > start):
             windows.append((start, end))
     return windows[:MAX_WINDOWS]
 
@@ -318,6 +339,7 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     scenes = parse_scenes(params.get("scenes"))
     duration_ms = parse_duration(params.get("durationMs"))
     weights = parse_weights(params.get("weights"))
+    min_ms, max_ms, target_ms = parse_window_limits(params)
 
     raw_audio = params.get("audioPath")
     if not isinstance(raw_audio, str) or not raw_audio:
@@ -337,9 +359,9 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
 
     ctx.progress(0.15, "segmenting")
     if segments:
-        windows = build_windows(segments, scenes)
+        windows = build_windows(segments, scenes, min_ms, max_ms, target_ms)
     else:
-        windows = fallback_windows(scenes, duration_ms)
+        windows = fallback_windows(scenes, duration_ms, min_ms, max_ms, target_ms)
     if not windows:
         raise JobError(
             "No highlight windows could be built. Run scene detection or transcription first."

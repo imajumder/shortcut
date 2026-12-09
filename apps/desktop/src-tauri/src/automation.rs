@@ -22,6 +22,10 @@ pub struct AutomationSettings {
     pub draft_clips: i64,
     pub aspect_ratio: String,
     pub crop_mode: String,
+    /// Shortest clip the analysis may produce, in milliseconds.
+    pub min_clip_ms: i64,
+    /// Longest clip the analysis may produce, in milliseconds.
+    pub max_clip_ms: i64,
 }
 
 impl Default for AutomationSettings {
@@ -30,8 +34,12 @@ impl Default for AutomationSettings {
             auto_run_on_import: true,
             auto_export: true,
             draft_clips: 3,
+            // Blur fill keeps the whole frame visible instead of cutting most
+            // of a landscape recording away for a vertical export.
             aspect_ratio: "9:16".to_string(),
-            crop_mode: "center".to_string(),
+            crop_mode: "blur".to_string(),
+            min_clip_ms: 5_000,
+            max_clip_ms: 60_000,
         }
     }
 }
@@ -54,6 +62,21 @@ impl AutomationSettings {
                 "Unsupported crop mode: {}",
                 self.crop_mode
             )));
+        }
+        if self.min_clip_ms < 1_000 {
+            return Err(AppError::validation(
+                "The shortest clip must be at least 1 second.",
+            ));
+        }
+        if self.max_clip_ms > 600_000 {
+            return Err(AppError::validation(
+                "The longest clip can be at most 10 minutes.",
+            ));
+        }
+        if self.min_clip_ms >= self.max_clip_ms {
+            return Err(AppError::validation(
+                "The shortest clip must be shorter than the longest clip.",
+            ));
         }
         Ok(())
     }
@@ -90,7 +113,10 @@ mod tests {
         assert!(settings.auto_export);
         assert_eq!(settings.draft_clips, 3);
         assert_eq!(settings.aspect_ratio, "9:16");
-        assert_eq!(settings.crop_mode, "center");
+        // Blur fill is the default so a landscape video is not cut down.
+        assert_eq!(settings.crop_mode, "blur");
+        assert_eq!(settings.min_clip_ms, 5_000);
+        assert_eq!(settings.max_clip_ms, 60_000);
         assert!(settings.validate().is_ok());
     }
 
@@ -103,6 +129,8 @@ mod tests {
             draft_clips: 5,
             aspect_ratio: "1:1".to_string(),
             crop_mode: "top".to_string(),
+            min_clip_ms: 8_000,
+            max_clip_ms: 30_000,
         };
         settings.save(&connection, "t1").expect("save");
         assert_eq!(
@@ -139,6 +167,19 @@ mod tests {
             },
             AutomationSettings {
                 crop_mode: "middle".to_string(),
+                ..Default::default()
+            },
+            AutomationSettings {
+                min_clip_ms: 500,
+                ..Default::default()
+            },
+            AutomationSettings {
+                min_clip_ms: 10_000,
+                max_clip_ms: 10_000,
+                ..Default::default()
+            },
+            AutomationSettings {
+                max_clip_ms: 700_000,
                 ..Default::default()
             },
         ] {

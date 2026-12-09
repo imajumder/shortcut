@@ -2405,6 +2405,12 @@ button:disabled {
   color: var(--error);
 }
 
+/* A stage the finished run never needed (ranking without speech). */
+.stage-list__item--skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
 .automation-form {
   display: flex;
   flex-direction: column;

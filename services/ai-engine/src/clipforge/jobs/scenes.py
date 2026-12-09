@@ -10,6 +10,7 @@ user text.
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -61,10 +62,70 @@ def _threshold(params: dict[str, Any]) -> float:
     return float(value)
 
 
+def _limits(params: dict[str, Any]) -> tuple[int, int]:
+    """Shortest and longest scene, from the user's clip length settings."""
+    raw_min = params.get("minMs", 5_000)
+    raw_max = params.get("maxMs", 60_000)
+    if not isinstance(raw_min, int) or not isinstance(raw_max, int):
+        raise JobError("minMs and maxMs must be integers.")
+    if raw_min < 1_000 or raw_max > 600_000 or raw_min >= raw_max:
+        raise JobError("The clip length limits are invalid.")
+    return raw_min, raw_max
+
+
+def regroup(
+    ranges: list[tuple[int, int]], min_ms: int, max_ms: int
+) -> list[tuple[int, int]]:
+    """Merge scenes shorter than min and split scenes longer than max.
+
+    The covered span never changes: only the boundaries between scenes move, so
+    no part of the video is lost or invented.
+    """
+    if not ranges:
+        return []
+    min_ms = max(1, min_ms)
+    max_ms = max(min_ms + 1, max_ms)
+
+    merged: list[tuple[int, int]] = []
+    current_start, current_end = ranges[0]
+    for start, end in ranges[1:]:
+        if current_end - current_start < min_ms:
+            current_end = max(current_end, end)
+        else:
+            merged.append((current_start, current_end))
+            current_start, current_end = start, end
+    merged.append((current_start, current_end))
+
+    # A short tail joins its neighbour instead of becoming a 1-second scene.
+    if len(merged) > 1 and merged[-1][1] - merged[-1][0] < min_ms:
+        last = merged.pop()
+        previous = merged.pop()
+        merged.append((previous[0], last[1]))
+
+    result: list[tuple[int, int]] = []
+    for start, end in merged:
+        length = end - start
+        if length <= max_ms:
+            result.append((start, end))
+            continue
+        parts = math.ceil(length / max_ms)
+        # Fewer, longer parts when splitting would create slivers.
+        while parts > 1 and length / parts < min_ms:
+            parts -= 1
+        step = length / parts
+        for index in range(parts):
+            piece_start = int(round(start + index * step))
+            piece_end = end if index == parts - 1 else int(round(start + (index + 1) * step))
+            if piece_end > piece_start:
+                result.append((piece_start, piece_end))
+    return result
+
+
 def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     path = _require_file(params, "path")
     thumbnail_dir = _require_directory(params, "thumbnailDir")
     threshold = _threshold(params)
+    min_ms, max_ms = _limits(params)
 
     try:
         from scenedetect import ContentDetector, SceneManager, open_video  # noqa: PLC0415
@@ -106,13 +167,18 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     ctx.check_cancelled()
     ctx.progress(0.5, "sampling frames")
 
-    scenes: list[dict[str, Any]] = []
-    for index, (start, end) in enumerate(scene_list):
+    raw_ranges: list[tuple[int, int]] = []
+    for start, end in scene_list:
         start_ms = int(round(start.seconds * 1000))
         end_ms = int(round(end.seconds * 1000))
-        if end_ms <= start_ms:
-            continue
-        scenes.append({"startMs": start_ms, "endMs": end_ms, "thumbnail": None})
+        if end_ms > start_ms:
+            raw_ranges.append((start_ms, end_ms))
+
+    # Respect the user's clip length limits before anything is stored.
+    scenes: list[dict[str, Any]] = [
+        {"startMs": start, "endMs": end, "thumbnail": None}
+        for start, end in regroup(raw_ranges, min_ms, max_ms)
+    ]
 
     sampled = _sample_frames(
         ctx, path, thumbnail_dir, scenes, limit=min(len(scenes), MAX_THUMBNAILS)

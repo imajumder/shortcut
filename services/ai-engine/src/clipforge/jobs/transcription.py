@@ -198,6 +198,9 @@ def transcribe(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
         ),
         "durationMs": int(round(total * 1000)),
         "modelName": model_path.name,
+        # False means the model heard no speech (music, SFX, silence). The
+        # pipeline keeps going with scene and audio analysis.
+        "speechDetected": bool(records),
         "text": " ".join(record["text"] for record in records if record["text"]),
         "segments": records,
     }

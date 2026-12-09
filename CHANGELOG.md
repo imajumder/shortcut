@@ -60,6 +60,18 @@ versions follow Semantic Versioning.
   player and metadata stay visible and the panels are now tabs.
 - The UI now uses the logo's purple as its accent, a grouped sidebar (Workspace /
   Automation / System), a bottom status bar and Overview stat cards.
+- Videos without speech no longer stop the workflow: the empty transcript is
+  kept, LLM ranking is skipped, and draft clips fall back to the strongest
+  scenes (or evenly spaced windows) instead of failing the run.
+- Burned captions are small and sit at the bottom: plain SRT is laid out by
+  libass on a 384x288 canvas, so the old FontSize=42 rendered at ~280 px on a
+  1080p video. The style and the word-level ASS presets were rescaled.
+- New `fit` and `blur` crop modes keep the entire frame; `blur` (whole frame
+  over a blurred fill) is now the default, so landscape recordings are no
+  longer cut down to a narrow slice for vertical exports.
+- Clip length is configurable in Settings (shortest/longest, in seconds). The
+  scene job merges short scenes and splits long ones to respect it, and the
+  highlight windowing uses the same limits.
 
 - Packaged transcription failed with `ONNXRuntimeError NO_SUCHFILE` for
   faster-whisper's Silero VAD asset. The engine build now collects

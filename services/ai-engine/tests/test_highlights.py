@@ -24,6 +24,25 @@ from clipforge.jobs.highlights import (
 )
 
 
+def test_parse_window_limits_uses_settings_and_rejects_reversed_ranges() -> None:
+    from clipforge.jobs.highlights import parse_window_limits
+
+    assert parse_window_limits({}) == (4_000, 60_000, 32_000)
+    assert parse_window_limits({"minWindowMs": 8_000, "maxWindowMs": 20_000}) == (
+        8_000,
+        20_000,
+        14_000,
+    )
+    for bad in (
+        {"minWindowMs": 20_000, "maxWindowMs": 8_000},
+        {"minWindowMs": 500, "maxWindowMs": 20_000},
+        {"minWindowMs": "short", "maxWindowMs": 20_000},
+        {"minWindowMs": 8_000, "maxWindowMs": 700_000},
+    ):
+        with pytest.raises(JobError):
+            parse_window_limits(bad)
+
+
 def test_parse_weights_normalises_and_rejects_garbage() -> None:
     assert parse_weights(None) == WEIGHTS
 

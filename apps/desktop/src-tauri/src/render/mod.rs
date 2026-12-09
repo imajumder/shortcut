@@ -717,17 +717,39 @@ pub fn build_args(
         .unwrap_or_default();
     let visual = match (media.width, media.height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => {
-            let crop = crop_filter_centered(
-                width as u32,
-                height as u32,
-                target_w,
-                target_h,
-                &clip.summary.crop_mode,
-                smart_center,
-            );
-            format!(
-                "[{video_label}]{crop},scale={target_w}:{target_h},setsar=1{caption_filter}[vout]"
-            )
+            match clip.summary.crop_mode.as_str() {
+                // Keep the entire frame, letterboxed.
+                "fit" => format!(
+                    "[{video_label}]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,\
+                     pad={target_w}:{target_h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1{caption_filter}[vout]"
+                ),
+                // Keep the entire frame over a blurred, filled background - the
+                // standard vertical-video look, with nothing cropped away.
+                // The background is blurred at 1/8 scale and scaled back up:
+                // visually identical and far cheaper than a large-radius blur
+                // at full resolution.
+                "blur" => format!(
+                    "[{video_label}]split=2[bgsrc][fgsrc];\
+                     [bgsrc]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,\
+                     crop={target_w}:{target_h},scale=iw/8:ih/8,boxblur=6:2,\
+                     scale={target_w}:{target_h}[bgv];\
+                     [fgsrc]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease[fgv];\
+                     [bgv][fgv]overlay=(W-w)/2:(H-h)/2,setsar=1{caption_filter}[vout]"
+                ),
+                _ => {
+                    let crop = crop_filter_centered(
+                        width as u32,
+                        height as u32,
+                        target_w,
+                        target_h,
+                        &clip.summary.crop_mode,
+                        smart_center,
+                    );
+                    format!(
+                        "[{video_label}]{crop},scale={target_w}:{target_h},setsar=1{caption_filter}[vout]"
+                    )
+                }
+            }
         }
         _ => format!(
             "[{video_label}]scale={target_w}:{target_h}:force_original_aspect_ratio=decrease,\
@@ -963,6 +985,38 @@ mod tests {
         assert!(!text.contains("crop="));
         assert!(text.contains("force_original_aspect_ratio=decrease"));
         assert!(text.contains("pad=1080:1920"));
+    }
+
+    #[test]
+    fn fit_and_blur_keep_the_whole_frame() {
+        let record = media(true);
+        let source = Path::new("C:/Media/a.mp4");
+        let output = Path::new("C:/out.part.mp4");
+
+        let fit = args_text(&build_args(
+            &clip("9:16", "fit", &[(0, 1_000)]),
+            &record,
+            source,
+            output,
+            None,
+            None,
+        ));
+        assert!(fit.contains("force_original_aspect_ratio=decrease"));
+        assert!(fit.contains("pad=1080:1920"));
+        assert!(!fit.contains("crop=608"), "fit must not crop");
+
+        let blur = args_text(&build_args(
+            &clip("9:16", "blur", &[(0, 1_000)]),
+            &record,
+            source,
+            output,
+            None,
+            None,
+        ));
+        assert!(blur.contains("split=2[bgsrc][fgsrc]"));
+        assert!(blur.contains("boxblur=6:2"));
+        assert!(blur.contains("overlay=(W-w)/2:(H-h)/2"));
+        assert!(!blur.contains("crop=608"), "blur must not crop the subject");
     }
 
     #[test]

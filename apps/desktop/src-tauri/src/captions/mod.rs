@@ -185,10 +185,15 @@ pub fn parse_srt(content: &str) -> AppResult<Vec<CaptionCue>> {
     Ok(cues)
 }
 
-/// ASS style for burned-in captions. Kept short and readable at 1080p class.
+/// ASS style for burned-in captions.
+///
+/// A plain SRT carries no resolution, so libass lays it out on a 384x288
+/// canvas and scales that to the video. FontSize is therefore in "288-pixel"
+/// units: 11 is roughly 4% of the frame height, which is a normal caption, and
+/// 42 (the old value) rendered at ~280 px on a 1080p video - most of the page.
 pub fn force_style() -> &'static str {
-    "FontName=Segoe UI,FontSize=42,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,\
-     BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=0,MarginV=60,Alignment=2"
+    "FontName=Segoe UI,FontSize=11,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,\
+     BackColour=&H80000000,BorderStyle=1,Outline=0.8,Shadow=0,MarginV=10,Alignment=2"
 }
 
 // ============================================================
@@ -316,10 +321,12 @@ pub fn to_ass(
     let remapped = words_for_clip(clip_segments, words);
     let width = width.max(160);
     let height = height.max(240);
-    let font_size = (height / 22).clamp(28, 96);
+    // Small and low: about 3.8% of the frame height, sitting near the bottom
+    // edge with a thin outline instead of a heavy box.
+    let font_size = (height / 26).clamp(20, 72);
     let margin = (width / 20).max(20);
-    let margin_v = height / 8;
-    let outline = (font_size / 16).max(2);
+    let margin_v = height / 22;
+    let outline = (font_size / 18).max(1);
 
     let mut output = format!(
         "[Script Info]\n\
@@ -503,6 +510,16 @@ mod tests {
         assert!(style.contains("FontName=Segoe UI"));
         assert!(!style.contains('\''));
         assert!(!style.contains(':'));
+    }
+
+    #[test]
+    fn srt_style_is_small_and_low() {
+        // libass lays plain SRT out on a 384x288 canvas, so these numbers are
+        // scaled to the video: 11 is a normal caption, 42 was most of a page.
+        let style = force_style();
+        assert!(style.contains("FontSize=11"));
+        assert!(style.contains("MarginV=10"));
+        assert!(style.contains("Outline=0.8"));
     }
 
     #[test]

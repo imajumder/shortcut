@@ -127,7 +127,9 @@ export function Settings() {
       autoExport: true,
       draftClips: 3,
       aspectRatio: "9:16",
-      cropMode: "center",
+      cropMode: "blur",
+      minClipMs: 5_000,
+      maxClipMs: 60_000,
     };
 
   const updateAutomation = (patch: Partial<AutomationSettings>) =>
@@ -625,14 +627,54 @@ export function Settings() {
                           updateAutomation({ cropMode: event.target.value })
                         }
                       >
-                        {(clipOptions?.cropModes ?? ["center", "top", "bottom", "left", "right"]).map(
-                          (mode) => (
-                            <option key={mode} value={mode}>
-                              {mode}
-                            </option>
-                          ),
-                        )}
+                        {(clipOptions?.cropModes ?? [
+                          "blur",
+                          "fit",
+                          "center",
+                          "top",
+                          "bottom",
+                          "left",
+                          "right",
+                          "smart",
+                        ]).map((mode) => (
+                          <option key={mode} value={mode}>
+                            {mode}
+                          </option>
+                        ))}
                       </select>
+                    </label>
+                  </div>
+
+                  <div className="field-row">
+                    <label className="field">
+                      <span className="field__label">Shortest clip (seconds)</span>
+                      <input
+                        className="input"
+                        type="number"
+                        min={1}
+                        max={600}
+                        value={Math.round(automationForm.minClipMs / 1000)}
+                        onChange={(event) =>
+                          updateAutomation({
+                            minClipMs: Number(event.target.value) * 1000,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">Longest clip (seconds)</span>
+                      <input
+                        className="input"
+                        type="number"
+                        min={1}
+                        max={600}
+                        value={Math.round(automationForm.maxClipMs / 1000)}
+                        onChange={(event) =>
+                          updateAutomation({
+                            maxClipMs: Number(event.target.value) * 1000,
+                          })
+                        }
+                      />
                     </label>
                   </div>
 

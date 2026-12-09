@@ -78,7 +78,9 @@ pub fn create_clip(state: State<'_, AppState>, input: CreateClipInput) -> AppRes
         title: input.title.as_deref().unwrap_or(""),
         description: input.description.as_deref().unwrap_or(""),
         aspect_ratio: input.aspect_ratio.as_deref().unwrap_or("9:16"),
-        crop_mode: input.crop_mode.as_deref().unwrap_or("center"),
+        // Blur fill by default: it keeps the whole frame instead of cutting a
+        // landscape recording down to a narrow vertical slice.
+        crop_mode: input.crop_mode.as_deref().unwrap_or("blur"),
     };
     let now = now_rfc3339();
 

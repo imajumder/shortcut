@@ -176,7 +176,14 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
 
     # Respect the user's clip length limits before anything is stored.
     scenes: list[dict[str, Any]] = [
-        {"startMs": start, "endMs": end, "thumbnail": None}
+        {
+            "startMs": start,
+            "endMs": end,
+            "thumbnail": None,
+            "subjectX": 0.5,
+            "faceConfidence": 0.0,
+            "label": "static",
+        }
         for start, end in regroup(raw_ranges, min_ms, max_ms)
     ]
 
@@ -194,6 +201,11 @@ def detect(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# Fractions of a scene that are inspected for the subject. Three is enough to
+# catch a person who enters or leaves, without decoding the whole scene.
+SAMPLE_FRACTIONS = (0.25, 0.5, 0.75)
+
+
 def _sample_frames(
     ctx: JobContext,
     path: Path,
@@ -208,6 +220,9 @@ def _sample_frames(
     ctx.check_cancelled()
 
     import cv2  # noqa: PLC0415 - optional dependency
+    import numpy as np  # noqa: PLC0415
+
+    from clipforge.jobs.focus import detect_subject  # noqa: PLC0415
 
     capture = cv2.VideoCapture(str(path))
     if not capture.isOpened():
@@ -219,13 +234,42 @@ def _sample_frames(
         for index in range(limit):
             ctx.check_cancelled()
             scene = scenes[index]
-            midpoint = (scene["startMs"] + scene["endMs"]) // 2
-            # VideoCapture positions in milliseconds; OpenCV seeks to the
-            # nearest decodable frame, which is sufficient for a preview.
-            capture.set(cv2.CAP_PROP_POS_MSEC, float(midpoint))
-            ok, frame = capture.read()
-            if not ok or frame is None:
+            start, end = scene["startMs"], scene["endMs"]
+            span = max(1, end - start)
+
+            best: tuple[float, Any, float, float, str] | None = None
+            fallback_frame: Any = None
+
+            for fraction in SAMPLE_FRACTIONS:
+                position = start + int(span * fraction)
+                # VideoCapture positions in milliseconds; OpenCV seeks to the
+                # nearest decodable frame, which is sufficient for a preview.
+                capture.set(cv2.CAP_PROP_POS_MSEC, float(position))
+                ok, frame = capture.read()
+                if not ok or frame is None:
+                    continue
+                if fallback_frame is None:
+                    fallback_frame = frame
+
+                center, confidence, label = detect_subject(cv2, np, frame)
+                # A confident, centered subject is the best frame to show.
+                score = confidence * 0.7 + (1.0 - abs(center - 0.5) * 2.0) * 0.3
+                if best is None or score > best[0]:
+                    best = (score, frame, center, confidence, label)
+
+            if fallback_frame is None:
                 continue
+
+            if best is not None:
+                _score, frame, subject_x, confidence, label = best
+                scene["subjectX"] = round(subject_x, 4)
+                scene["faceConfidence"] = round(confidence, 4)
+                scene["label"] = label
+            else:
+                frame = fallback_frame
+                scene["subjectX"] = 0.5
+                scene["faceConfidence"] = 0.0
+                scene["label"] = "static"
 
             height, width = frame.shape[:2]
             if width > THUMBNAIL_WIDTH:

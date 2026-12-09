@@ -352,20 +352,26 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   removeProject: async (projectId, deleteFiles) => {
+    // Release the player and any open file handles before the folder is
+    // touched: a locked preview/export is what makes the Recycle Bin refuse.
+    if (get().activeProjectId === projectId) {
+      get().closeProject();
+    }
     try {
-      await api.deleteProject(projectId, deleteFiles);
+      const result = await api.deleteProject(projectId, deleteFiles);
       set((state) => ({
         projects: state.projects.filter((project) => project.id !== projectId),
       }));
-      if (get().activeProjectId === projectId) {
-        get().closeProject();
-      }
       get().pushToast({
-        kind: "success",
+        kind: result.warning ? "info" : "success",
         title: "Project deleted",
-        detail: deleteFiles
-          ? "Its folder was moved to the Recycle Bin."
-          : "The files on disk were kept.",
+        detail:
+          result.warning ??
+          (result.folderMoved
+            ? "Its folder was moved to the Recycle Bin."
+            : deleteFiles
+              ? "Its folder is gone."
+              : "The files on disk were kept."),
       });
       return true;
     } catch (error) {

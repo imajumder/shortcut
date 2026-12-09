@@ -156,7 +156,8 @@ type PanelId =
   | "highlights"
   | "clips"
   | "exports"
-  | "processing";
+  | "processing"
+  | "queue";
 
 const PIPELINE_STAGES = [
   "transcribe",
@@ -879,6 +880,10 @@ export function ProjectDetail() {
   const selectedJobs = selected
     ? jobs.filter((job) => job.mediaId === selected.id)
     : [];
+  // Project-wide queue: the engine runs one job at a time, so everything
+  // queued or running is shown together with its real progress.
+  const activeJobList = jobs.filter(isActiveJob);
+  const recentJobList = jobs.filter((job) => !isActiveJob(job)).slice(0, 5);
   const fingerprintJob =
     selectedJobs.find((job) => job.jobType === "media_fingerprint") ?? null;
   const transcribeJob =
@@ -1488,6 +1493,7 @@ export function ProjectDetail() {
                       ["clips", `Clips${clips.length ? ` · ${clips.length}` : ""}`],
                       ["exports", `Exports${exports.length ? ` · ${exports.length}` : ""}`],
                       ["processing", "Processing"],
+                      ["queue", `Queue${activeJobList.length ? ` · ${activeJobList.length}` : ""}`],
                       ["scan", "Scan"],
                     ] as Array<[PanelId, string]>
                   ).map(([id, label]) => (
@@ -1693,6 +1699,20 @@ export function ProjectDetail() {
                                       #{index + 1}
                                     </span>
                                   )}
+                                  {scene.subjectX !== null &&
+                                  (scene.faceConfidence ?? 0) > 0 ? (
+                                    <span
+                                      className="scene-card__focus"
+                                      style={{
+                                        left: `${Math.round(scene.subjectX * 100)}%`,
+                                      }}
+                                      title={`Subject at ${Math.round(scene.subjectX * 100)}% · confidence ${Math.round((scene.faceConfidence ?? 0) * 100)}%`}
+                                      aria-hidden="true"
+                                    />
+                                  ) : null}
+                                  {scene.label ? (
+                                    <span className="scene-card__label">{scene.label}</span>
+                                  ) : null}
                                   <span className="scene-card__play" aria-hidden="true">
                                     <Play size={13} />
                                   </span>
@@ -2113,6 +2133,91 @@ export function ProjectDetail() {
                       No automatic run yet for this file.
                     </p>
                   )}
+                </div>
+
+                <div className="job-panel" data-panel="queue">
+                  <div className="job-panel__head">
+                    <div>
+                      <span className="field__label">Job queue</span>
+                      <p>
+                        Everything the engine is running or waiting on for this
+                        project, with real progress. Jobs run one at a time.
+                      </p>
+                    </div>
+                  </div>
+
+                  {activeJobList.length === 0 ? (
+                    <p className="job-panel__hint">Nothing is running right now.</p>
+                  ) : (
+                    <ul className="queue-list">
+                      {activeJobList.map((job) => {
+                        const percent = Math.round(job.progress * 100);
+                        return (
+                          <li key={job.id} className="queue-row">
+                            <div className="queue-row__head">
+                              <strong>{job.jobType.replace(/_/g, " ")}</strong>
+                              <span className={`job-badge job-badge--${job.status}`}>
+                                {job.status}
+                              </span>
+                              <span className="queue-row__meta">
+                                {media.find((item) => item.id === job.mediaId)?.fileName ??
+                                  "project"}
+                              </span>
+                              <span className="queue-row__percent">{percent}%</span>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                icon={<Square size={12} />}
+                                onClick={() => void cancelJob(job.id)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                            <div
+                              className="progress"
+                              role="progressbar"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={percent}
+                              aria-label={`${job.jobType} progress`}
+                            >
+                              <div
+                                className="progress__bar"
+                                style={{ width: `${percent}%` }}
+                              />
+                            </div>
+                            {job.currentStage ? (
+                              <span className="queue-row__stage">{job.currentStage}</span>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  {recentJobList.length > 0 ? (
+                    <>
+                      <span className="field__label">Recently finished</span>
+                      <ul className="queue-list queue-list--done">
+                        {recentJobList.map((job) => (
+                          <li key={job.id} className="queue-row queue-row--done">
+                            <span className={`job-badge job-badge--${job.status}`}>
+                              {job.status}
+                            </span>
+                            <strong>{job.jobType.replace(/_/g, " ")}</strong>
+                            <span className="queue-row__meta">
+                              {formatDate(job.updatedAt)}
+                            </span>
+                            {job.errorMessage ? (
+                              <span className="queue-row__error" title={job.errorMessage}>
+                                {job.errorMessage}
+                              </span>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : null}
                 </div>
 
                 <div className="media-stage__footnote">

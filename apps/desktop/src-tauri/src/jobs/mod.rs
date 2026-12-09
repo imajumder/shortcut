@@ -182,6 +182,12 @@ struct SceneItem {
     start_ms: i64,
     end_ms: i64,
     thumbnail: Option<String>,
+    #[serde(default)]
+    subject_x: Option<f64>,
+    #[serde(default)]
+    face_confidence: Option<f64>,
+    #[serde(default)]
+    label: Option<String>,
 }
 
 /// Fixed `scene-NNNN.jpg` names only; the engine cannot choose arbitrary paths.
@@ -1322,7 +1328,29 @@ impl JobManager {
                         }
                         None => None,
                     };
-                    validated.push((scene.start_ms, scene.end_ms, thumbnail));
+                    let subject_x = scene
+                        .subject_x
+                        .filter(|value| value.is_finite())
+                        .map(|value| value.clamp(0.0, 1.0));
+                    let face_confidence = scene
+                        .face_confidence
+                        .filter(|value| value.is_finite())
+                        .map(|value| value.clamp(0.0, 1.0));
+                    let label = scene.label.as_deref().map(|label| {
+                        label
+                            .chars()
+                            .filter(|character| character.is_ascii_alphanumeric() || *character == '-')
+                            .take(24)
+                            .collect::<String>()
+                    });
+                    validated.push(crate::database::scenes::NewScene {
+                        start_ms: scene.start_ms,
+                        end_ms: scene.end_ms,
+                        thumbnail,
+                        subject_x,
+                        face_confidence,
+                        label: label.filter(|label| !label.is_empty()),
+                    });
                 }
 
                 crate::database::scenes::replace_for_media(connection, media_id, &validated, now)?;

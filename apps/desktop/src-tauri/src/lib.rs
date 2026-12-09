@@ -328,6 +328,8 @@ pub fn run() {
             commands::system::get_backend_status,
             commands::system::ping_backend,
             commands::system::open_project_repository,
+            commands::system::open_release_url,
+            commands::system::check_for_updates,
             commands::projects::create_project,
             commands::projects::delete_project,
             commands::projects::list_projects,

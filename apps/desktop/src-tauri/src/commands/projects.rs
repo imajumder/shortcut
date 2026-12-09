@@ -90,14 +90,31 @@ fn display_path(path: &Path) -> String {
         .into_owned()
 }
 
-/// Remove a project from the library. With `delete_files` the project folder
-/// goes to the Windows Recycle Bin (recoverable), never a hard delete.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteProjectResult {
+    /// The folder went to the Recycle Bin.
+    pub folder_moved: bool,
+    /// The folder was removed permanently (the Recycle Bin refused).
+    pub folder_deleted: bool,
+    /// Something the user should know, e.g. a locked folder left on disk.
+    pub warning: Option<String>,
+}
+
+/// Remove a project from the library.
+///
+/// The library entry is the primary intent, so it is deleted first; the folder
+/// is handled afterwards and its outcome is reported instead of failing the
+/// whole action. With `delete_files` the folder goes to the Recycle Bin, is
+/// retried once, and - since permanent deletion was approved - is removed
+/// outright if the shell still refuses (a file is locked). Without it the
+/// folder is kept.
 #[tauri::command]
 pub fn delete_project(
     state: State<'_, AppState>,
     project_id: String,
     delete_files: bool,
-) -> AppResult<()> {
+) -> AppResult<DeleteProjectResult> {
     let directory = state
         .db
         .with_connection(|connection| database::projects::directory(connection, &project_id))?;
@@ -114,24 +131,54 @@ pub fn delete_project(
         ));
     }
 
-    if delete_files {
-        let path = PathBuf::from(&directory);
-        if path.exists() {
-            trash::delete(&path).map_err(|error| {
-                AppError::internal(format!(
-                    "Could not move the project folder to the Recycle Bin: {error}"
-                ))
-            })?;
-        }
-    }
-
     let deleted = state
         .db
         .with_connection(|connection| database::projects::delete(connection, &project_id))?;
     if !deleted {
         return Err(AppError::not_found("That project no longer exists."));
     }
-    Ok(())
+
+    let mut result = DeleteProjectResult {
+        folder_moved: false,
+        folder_deleted: false,
+        warning: None,
+    };
+    if !delete_files {
+        return Ok(result);
+    }
+
+    let path = PathBuf::from(&directory);
+    if !path.exists() {
+        return Ok(result);
+    }
+
+    match trash::delete(&path) {
+        Ok(()) => result.folder_moved = true,
+        Err(first) => {
+            // A player or antivirus scan often releases the handle within a
+            // moment; one retry is cheap and usually enough.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            match trash::delete(&path) {
+                Ok(()) => result.folder_moved = true,
+                Err(second) => match std::fs::remove_dir_all(&path) {
+                    Ok(()) => {
+                        result.folder_deleted = true;
+                        result.warning = Some(format!(
+                            "The Recycle Bin refused the folder ({second}), so it was deleted permanently."
+                        ));
+                    }
+                    Err(third) => {
+                        result.warning = Some(format!(
+                            "The project was removed from the library, but its folder is still in use: {third}. Close apps using it and delete {directory} manually."
+                        ));
+                    }
+                },
+            }
+            log::warn!("Recycle Bin refused {directory}: {first}");
+        }
+    }
+
+    Ok(result)
 }
 
 #[tauri::command]

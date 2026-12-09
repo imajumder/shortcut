@@ -1,5 +1,7 @@
+import { useState } from "react";
 import {
   FolderKanban,
+  Keyboard,
   LayoutDashboard,
   Settings2,
   Workflow,
@@ -7,7 +9,20 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { api } from "../../services/api";
+import { Modal } from "../common/Modal";
 import type { View } from "../../types";
+
+const SHORTCUTS: Array<[string, string]> = [
+  ["Ctrl N", "New project"],
+  ["Ctrl 1", "Home"],
+  ["Ctrl 2", "Projects"],
+  ["Ctrl 3", "Automate"],
+  ["Ctrl 4", "Settings"],
+  ["Ctrl Z", "Undo in the clip editor"],
+  ["Ctrl Y", "Redo in the clip editor"],
+  ["Ctrl S", "Save the clip being edited"],
+  ["Esc", "Close a dialog or preview"],
+];
 
 interface NavItem {
   view: View;
@@ -38,6 +53,7 @@ export function Sidebar() {
   const view = useAppStore((state) => state.view);
   const setView = useAppStore((state) => state.setView);
   const appInfo = useAppStore((state) => state.appInfo);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   return (
     <aside className="sidebar">
@@ -87,7 +103,32 @@ export function Sidebar() {
 
       <div className="sidebar__footer">
         <p className="sidebar__privacy">Your media stays on this computer.</p>
+        <button
+          type="button"
+          className="sidebar__shortcuts"
+          onClick={() => setShortcutsOpen(true)}
+        >
+          <Keyboard size={13} aria-hidden="true" />
+          Shortcuts
+        </button>
       </div>
+
+      <Modal
+        open={shortcutsOpen}
+        title="Keyboard shortcuts"
+        onClose={() => setShortcutsOpen(false)}
+      >
+        <dl className="shortcut-list">
+          {SHORTCUTS.map(([keys, action]) => (
+            <div key={keys}>
+              <dt>
+                <kbd>{keys}</kbd>
+              </dt>
+              <dd>{action}</dd>
+            </div>
+          ))}
+        </dl>
+      </Modal>
     </aside>
   );
 }

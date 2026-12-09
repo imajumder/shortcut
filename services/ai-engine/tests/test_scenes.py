@@ -36,6 +36,31 @@ def emit_noop(event: str, job_id: str, data: dict[str, Any]) -> None:
     pass
 
 
+def test_subject_detector_finds_the_active_side_of_a_frame() -> None:
+    """OpenCV 5 has no Haar cascade, so the activity fallback must work."""
+    import cv2  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    from clipforge.jobs.focus import detect_subject  # noqa: PLC0415
+
+    frame = np.zeros((120, 320, 3), dtype=np.uint8)
+    for x in range(210, 320, 4):
+        frame[:, x] = 255
+
+    center, confidence, label = detect_subject(cv2, np, frame)
+    assert center > 0.55, "the busy right half should win"
+    assert 0.0 <= confidence <= 1.0
+    assert label in {"action", "static"}
+
+    # A uniform frame has no subject: the honest answer is the middle, zero
+    # confidence, static.
+    blank = np.zeros((120, 320, 3), dtype=np.uint8)
+    center, confidence, label = detect_subject(cv2, np, blank)
+    assert center == 0.5
+    assert confidence == 0.0
+    assert label == "static"
+
+
 def context(cancel: threading.Event | None = None) -> JobContext:
     return JobContext(
         job_id="job-s",

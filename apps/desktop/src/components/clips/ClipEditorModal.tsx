@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Focus, Plus, Scissors, Trash2, Wand2 } from "lucide-react";
+import { Focus, Plus, Redo2, Scissors, Trash2, Undo2, Wand2 } from "lucide-react";
 import { api, toApiError } from "../../services/api";
 import { useAppStore } from "../../stores/appStore";
 import type {
@@ -83,6 +83,74 @@ export function ClipEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+
+  // ---- Undo / redo ------------------------------------------------------
+  // One snapshot of every editable field. Discrete actions push a snapshot
+  // immediately; typing and dragging coalesce so Ctrl+Z undoes a gesture, not
+  // a single character.
+  interface EditorSnapshot {
+    name: string;
+    title: string;
+    description: string;
+    aspectRatio: string;
+    cropMode: string;
+    segments: SegmentDraft[];
+  }
+
+  const [historyState, setHistoryState] = useState<{
+    past: EditorSnapshot[];
+    future: EditorSnapshot[];
+  }>({ past: [], future: [] });
+
+  const snapshot = (): EditorSnapshot => ({
+    name,
+    title,
+    description,
+    aspectRatio,
+    cropMode,
+    segments,
+  });
+
+  const restore = (snap: EditorSnapshot) => {
+    setName(snap.name);
+    setTitle(snap.title);
+    setDescription(snap.description);
+    setAspectRatio(snap.aspectRatio);
+    setCropMode(snap.cropMode);
+    setSegments(snap.segments);
+  };
+
+  // Called from event handlers (focus, drag start, discrete actions), so a
+  // whole gesture is one undo step rather than one per keystroke.
+  const pushHistory = () => {
+    setHistoryState((current) => ({
+      past: [...current.past, snapshot()].slice(-50),
+      future: [],
+    }));
+  };
+
+  const undo = () => {
+    const previous = historyState.past[historyState.past.length - 1];
+    if (!previous) return;
+    setHistoryState({
+      past: historyState.past.slice(0, -1),
+      future: [...historyState.future, snapshot()],
+    });
+    restore(previous);
+  };
+
+  const redo = () => {
+    const next = historyState.future[historyState.future.length - 1];
+    if (!next) return;
+    setHistoryState({
+      past: [...historyState.past, snapshot()],
+      future: historyState.future.slice(0, -1),
+    });
+    restore(next);
+  };
+
+  const canUndo = historyState.past.length > 0;
+  const canRedo = historyState.future.length > 0;
 
   const pushToast = useAppStore((state) => state.pushToast);
   const [captions, setCaptions] = useState<SubtitleRecord | null>(null);
@@ -247,6 +315,7 @@ export function ClipEditorModal({
       setError("Those cuts would remove the entire clip. Select fewer ranges.");
       return;
     }
+    pushHistory();
     setError(null);
     setSegments(next);
     setCutSelection({});
@@ -262,6 +331,7 @@ export function ClipEditorModal({
   const addSegment = () => {
     setError(null);
     const now = playerTimeMs();
+    pushHistory();
     const lastEnd = validSegments.length
       ? Math.max(...validSegments.map((segment) => segment.endMs))
       : 0;
@@ -280,8 +350,10 @@ export function ClipEditorModal({
     ]);
   };
 
-  const removeSegment = (index: number) =>
+  const removeSegment = (index: number) => {
+    pushHistory();
     setSegments((current) => current.filter((_, position) => position !== index));
+  };
 
   /** Ask the engine to track the subject; it stores the plan and sets smart crop. */
   const planFraming = async () => {
@@ -345,6 +417,26 @@ export function ClipEditorModal({
     }
   };
 
+  // Editor-local shortcuts: undo, redo and save.
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if (key === "y" || (key === "z" && event.shiftKey)) {
+        event.preventDefault();
+        redo();
+      } else if (key === "s") {
+        event.preventDefault();
+        void save();
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  });
+
   const remove = async () => {
     if (!confirmingDelete) {
       setConfirmingDelete(true);
@@ -383,12 +475,34 @@ export function ClipEditorModal({
       }
     >
       <div className="form">
+        <div className="editor-history">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Undo2 size={13} />}
+            disabled={!canUndo}
+            onClick={undo}
+          >
+            Undo
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Redo2 size={13} />}
+            disabled={!canRedo}
+            onClick={redo}
+          >
+            Redo
+          </Button>
+          <span className="editor-history__hint">Ctrl+Z / Ctrl+Y</span>
+        </div>
         <label className="field">
           <span className="field__label">Name</span>
           <input
             className="input"
             value={name}
             maxLength={120}
+            onFocus={pushHistory}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
@@ -398,6 +512,7 @@ export function ClipEditorModal({
             className="input"
             value={title}
             maxLength={200}
+            onFocus={pushHistory}
             onChange={(event) => setTitle(event.target.value)}
           />
         </label>
@@ -408,6 +523,7 @@ export function ClipEditorModal({
             rows={2}
             value={description}
             maxLength={2000}
+            onFocus={pushHistory}
             onChange={(event) => setDescription(event.target.value)}
           />
         </label>
@@ -418,7 +534,10 @@ export function ClipEditorModal({
             <select
               className="input"
               value={aspectRatio}
-              onChange={(event) => setAspectRatio(event.target.value)}
+              onChange={(event) => {
+                pushHistory();
+                setAspectRatio(event.target.value);
+              }}
             >
               {aspectRatios.map((ratio) => (
                 <option key={ratio} value={ratio}>
@@ -432,7 +551,10 @@ export function ClipEditorModal({
             <select
               className="input"
               value={cropMode}
-              onChange={(event) => setCropMode(event.target.value)}
+              onChange={(event) => {
+                pushHistory();
+                setCropMode(event.target.value);
+              }}
             >
               {cropModes.map((mode) => (
                 <option key={mode} value={mode}>
@@ -476,6 +598,7 @@ export function ClipEditorModal({
               peaks={waveform}
               durationMs={durationMs}
               segments={parsed}
+              onDragStart={pushHistory}
               onChange={(index, startMs, endMs) => {
                 updateSegment(index, "start", toSeconds(startMs));
                 updateSegment(index, "end", toSeconds(endMs));
@@ -496,6 +619,7 @@ export function ClipEditorModal({
                   min={0}
                   step={0.1}
                   value={segment.start}
+                  onFocus={pushHistory}
                   onChange={(event) =>
                     updateSegment(index, "start", event.target.value)
                   }
@@ -509,6 +633,7 @@ export function ClipEditorModal({
                   min={0}
                   step={0.1}
                   value={segment.end}
+                  onFocus={pushHistory}
                   onChange={(event) =>
                     updateSegment(index, "end", event.target.value)
                   }

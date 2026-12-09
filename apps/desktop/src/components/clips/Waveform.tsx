@@ -5,6 +5,8 @@ interface WaveformProps {
   durationMs: number;
   segments: Array<{ startMs: number; endMs: number }>;
   onChange: (index: number, startMs: number, endMs: number) => void;
+  /** Called once when a drag begins, so the whole drag is one undo step. */
+  onDragStart?: () => void;
 }
 
 const HEIGHT = 120;
@@ -15,7 +17,13 @@ const MIN_SEGMENT_MS = 200;
  * Dragging a segment edge trims it - the same edit as typing the seconds,
  * just direct.
  */
-export function Waveform({ peaks, durationMs, segments, onChange }: WaveformProps) {
+export function Waveform({
+  peaks,
+  durationMs,
+  segments,
+  onChange,
+  onDragStart,
+}: WaveformProps) {
   const svgRef = useRef<SVGSVGElement>(null);
 
   if (durationMs <= 0 || peaks.length === 0) return null;
@@ -35,6 +43,7 @@ export function Waveform({ peaks, durationMs, segments, onChange }: WaveformProp
     if (!svg || !segment) return;
     const rect = svg.getBoundingClientRect();
     event.currentTarget.setPointerCapture(event.pointerId);
+    onDragStart?.();
 
     const move = (moveEvent: PointerEvent) => {
       const ratio = Math.min(

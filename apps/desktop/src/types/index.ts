@@ -90,6 +90,20 @@ export interface CreateProjectInput {
   parentDirectory?: string;
 }
 
+export interface DeleteProjectResult {
+  folderMoved: boolean;
+  folderDeleted: boolean;
+  warning: string | null;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  updateAvailable: boolean;
+  url: string;
+  notes: string | null;
+}
+
 export interface MediaFile {
   id: string;
   projectId: string;
@@ -186,6 +200,11 @@ export interface SceneItem {
   startMs: number;
   endMs: number;
   thumbnailPath: string | null;
+  /** Horizontal center of the detected subject, 0..1. */
+  subjectX: number | null;
+  faceConfidence: number | null;
+  /** "subject", "action" or "static". */
+  label: string | null;
 }
 
 export interface HighlightRecord {

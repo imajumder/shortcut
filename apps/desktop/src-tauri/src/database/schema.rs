@@ -2,7 +2,7 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 
-pub const SCHEMA_VERSION: i64 = 8;
+pub const SCHEMA_VERSION: i64 = 9;
 
 /// Forward-only migrations driven by SQLite's `user_version`.
 /// Never edit a shipped migration; add the next numbered block instead.
@@ -81,6 +81,14 @@ pub fn migrate(connection: &mut Connection) -> AppResult<i64> {
         transaction.pragma_update(None, "user_version", 8)?;
         transaction.commit()?;
         version = 8;
+    }
+
+    if version < 9 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(SCHEMA_V9)?;
+        transaction.pragma_update(None, "user_version", 9)?;
+        transaction.commit()?;
+        version = 9;
     }
 
     Ok(version)
@@ -355,6 +363,14 @@ CREATE INDEX idx_feedback_project ON highlight_feedback(project_id, created_at);
 /// decode (HEVC, MKV, WMV...). The original file stays the analysis source.
 const SCHEMA_V8: &str = r#"
 ALTER TABLE media_files ADD COLUMN preview_path TEXT;
+"#;
+
+/// v9 records where the subject is in each scene (normalised horizontal
+/// center), how confident the face detector was, and a coarse label.
+const SCHEMA_V9: &str = r#"
+ALTER TABLE scenes ADD COLUMN subject_x REAL;
+ALTER TABLE scenes ADD COLUMN face_confidence REAL;
+ALTER TABLE scenes ADD COLUMN label TEXT;
 "#;
 
 #[cfg(test)]

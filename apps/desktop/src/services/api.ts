@@ -10,6 +10,7 @@ import type {
   ClipSummary,
   CreateClipInput,
   CreateProjectInput,
+  DeleteProjectResult,
   ExportRecord,
   FeedbackSummary,
   HardwareProfile,
@@ -29,6 +30,7 @@ import type {
   TranscriptRecord,
   TranscriptionStatus,
   UpdateClipInput,
+  UpdateInfo,
   WatchedFileRecord,
   YouTubeStatus,
 } from "../types";
@@ -49,6 +51,11 @@ export const api = {
   /** Opens the project's GitHub repository in the default browser. */
   openProjectRepository: () => invoke<void>("open_project_repository"),
 
+  /** Opens a release link; the backend only allows our own repository. */
+  openReleaseUrl: (url: string) => invoke<void>("open_release_url", { url }),
+
+  checkForUpdates: () => invoke<UpdateInfo>("check_for_updates"),
+
   listProjects: () => invoke<Project[]>("list_projects"),
 
   createProject: (input: CreateProjectInput) =>
@@ -56,7 +63,7 @@ export const api = {
 
   /** Removes the project; with deleteFiles its folder goes to the Recycle Bin. */
   deleteProject: (projectId: string, deleteFiles: boolean) =>
-    invoke<void>("delete_project", { projectId, deleteFiles }),
+    invoke<DeleteProjectResult>("delete_project", { projectId, deleteFiles }),
 
   revealProject: (projectId: string) =>
     invoke<void>("reveal_project", { projectId }),

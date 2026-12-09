@@ -7,6 +7,23 @@ versions follow Semantic Versioning.
 
 ### Added
 
+- **Undo/redo** in the clip editor (buttons and Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z),
+  with one history step per gesture.
+- **Keyboard shortcuts**: Ctrl+N (new project), Ctrl+1..4 (Home, Projects,
+  Automate, Settings), Ctrl+S (save the clip), Esc (close), listed in a
+  Shortcuts dialog from the sidebar.
+- **Job queue tab** in the workspace: every queued or running job for the
+  project with a real percentage, stage and a cancel button, plus the recent
+  history.
+- **Update checker** in Settings → Updates: asks GitHub for the latest release
+  only when clicked, compares versions and offers the release page.
+- **Subject-aware scenes**: scene detection now samples several frames per
+  scene, records the subject's horizontal position and confidence, labels the
+  scene (subject / action / static) and uses the best frame as its thumbnail.
+- **Project deletion is resilient**: the library entry is removed first, the
+  folder is retried and then permanently deleted if the Recycle Bin refuses,
+  and the result is reported instead of failing the whole action.
+
 - **Text-based editing**: in the clip editor, transcript segments overlapping the clip can be selected and cut out of it; a cut in the middle splits a segment, with piece validation.
 - **Word-level styled captions**: the speech model now stores real word timings, and exports can burn them as ASS with `bold-pop` or `karaoke` presets (the editable SRT stays the source of truth).
 - **Smart vertical reframe**: an engine job samples frames per clip segment, tracks the largest face with OpenCV, and stores a subject center; exports with the `smart` crop mode follow the speaker, falling back to the frame center when no face is found.
@@ -47,6 +64,9 @@ versions follow Semantic Versioning.
 
 ### Fixed
 
+- Scene sampling and reframe share one subject detector that works with
+  OpenCV 5 (which dropped the Haar cascade API) by falling back to a
+  visual-activity estimate when no face detector exists.
 - Exporting with the new default `blur` crop failed: the pinned FFmpeg build has
   no `boxblur` filter. The background now uses the available `gblur`, verified
   by rendering a real file.

@@ -54,13 +54,12 @@ def plan(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
         raise JobError("The video could not be opened for subject tracking.")
 
     try:
+        import numpy as np  # noqa: PLC0415 - native dependency
+
+        from clipforge.jobs.focus import detect_subject  # noqa: PLC0415
+
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1
-        cascade = cv2.CascadeClassifier(
-            cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-        )
-        if cascade.empty():
-            raise JobError("The face detector could not be loaded.")
 
         results: list[dict[str, Any]] = []
         total = len(segments)
@@ -75,16 +74,9 @@ def plan(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
                 ok, frame = capture.read()
                 if not ok:
                     break
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                faces = cascade.detectMultiScale(
-                    gray,
-                    scaleFactor=1.1,
-                    minNeighbors=5,
-                    minSize=(max(24, height // 12), max(24, height // 12)),
-                )
-                if len(faces) > 0:
-                    x, _y, w, h = max(faces, key=lambda face: int(face[2]) * int(face[3]))
-                    centers.append(min(1.0, max(0.0, (x + w / 2) / width)))
+                center, confidence, _label = detect_subject(cv2, np, frame)
+                if confidence > 0:
+                    centers.append(center)
                 cursor += SAMPLE_STEP_MS
                 samples += 1
 

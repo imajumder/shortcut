@@ -17,7 +17,12 @@ import {
 } from "lucide-react";
 import { api, toApiError } from "../services/api";
 import { useAppStore } from "../stores/appStore";
-import type { AutomationSettings, BackendPing, MediaCapabilities } from "../types";
+import type {
+  AutomationSettings,
+  BackendPing,
+  MediaCapabilities,
+  UpdateInfo,
+} from "../types";
 import { formatBytes } from "../utils/format";
 import { Button } from "../components/common/Button";
 import { Card } from "../components/common/Card";
@@ -149,6 +154,23 @@ export function Settings() {
   const [ping, setPing] = useState<BackendPing | null>(null);
   const [pinging, setPinging] = useState(false);
   const [pingError, setPingError] = useState<string | null>(null);
+
+  // Update check: only when asked, and nothing about this machine is sent.
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const checkUpdates = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      setUpdateInfo(await api.checkForUpdates());
+    } catch (updateCheckError) {
+      setUpdateError(toApiError(updateCheckError).message);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const [mediaCaps, setMediaCaps] = useState<MediaCapabilities | null>(null);
   const [mediaCapsLoading, setMediaCapsLoading] = useState(true);
@@ -807,6 +829,60 @@ export function Settings() {
                   Network access is only used for explicit model downloads and
                   optional update checks. Logs stay in the app data folder.
                 </p>
+              </Card>
+
+              <Card className="panel">
+                <div className="panel__header">
+                  <div className="panel__title">
+                    <RefreshCw size={18} />
+                    <h2>Updates</h2>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw size={14} />}
+                    loading={checkingUpdate}
+                    onClick={() => void checkUpdates()}
+                  >
+                    Check for updates
+                  </Button>
+                </div>
+
+                {updateError ? (
+                  <p className="notice notice--error notice--inline">
+                    {updateError}
+                  </p>
+                ) : null}
+
+                {updateInfo ? (
+                  updateInfo.updateAvailable ? (
+                    <div className="update-result">
+                      <p className="panel__text">
+                        <strong>Version {updateInfo.latest} is available</strong>{" "}
+                        (you have {updateInfo.current}).
+                      </p>
+                      {updateInfo.notes ? (
+                        <pre className="update-notes">{updateInfo.notes}</pre>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => void api.openReleaseUrl(updateInfo.url)}
+                      >
+                        Open the release page
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="panel__text">
+                      You are on the latest version ({updateInfo.current}).
+                    </p>
+                  )
+                ) : (
+                  <p className="panel__text">
+                    Checks the public releases on GitHub when you ask. Nothing
+                    about you or this installation is sent.
+                  </p>
+                )}
               </Card>
             </>
           ) : null}

@@ -12,13 +12,14 @@ import { ProjectDetail } from "./app/ProjectDetail";
 import { Settings } from "./app/Settings";
 import { Automate } from "./app/Automate";
 import { useAppStore } from "./stores/appStore";
-import type { BackendStatus } from "./types";
+import type { BackendStatus, View } from "./types";
 
 export default function App() {
   const view = useAppStore((state) => state.view);
   const booted = useAppStore((state) => state.booted);
   const setBackendStatus = useAppStore((state) => state.setBackendStatus);
   const openCreateModal = useAppStore((state) => state.openCreateModal);
+  const setView = useAppStore((state) => state.setView);
   const backend = useAppStore((state) => state.backend);
   const appInfo = useAppStore((state) => state.appInfo);
   const projects = useAppStore((state) => state.projects);
@@ -57,16 +58,27 @@ export default function App() {
     };
   }, [setBackendStatus]);
 
+  // Global shortcuts. Editor-local ones (undo/redo/save) live in the editor.
   useEffect(() => {
+    const shortcuts: View[] = ["dashboard", "projects", "automate", "settings"];
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "n" && !event.shiftKey) {
         event.preventDefault();
         openCreateModal();
+        return;
+      }
+      const index = Number(event.key) - 1;
+      const target = shortcuts[index];
+      if (Number.isInteger(index) && target) {
+        event.preventDefault();
+        setView(target);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [openCreateModal]);
+  }, [openCreateModal, setView]);
 
   return (
     <>
